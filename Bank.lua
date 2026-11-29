@@ -9,11 +9,12 @@
 --   g.gb.money     = { rev, by, c = copper }
 --   g.gb.log       = { { r = rev, tab, by, d = { [itemID] = +/-count } }, ... } newest first (local only)
 --   g.gb.blog[tab] = { r = read time, by, e = { { k = kind, who, id, c, a, b, t = time } } } the game's
---                    own bank log (tab 0 = money log); local only, never shared, since the game
---                    only shows each tab's log to members who can see that tab
+--                    own bank log (tab 0 = money log); shared like the stock (1.3.3+), newest read wins
 -- Message: "K~tab~rev~i~n~body" (tab 0 = gold, body = copper; else "name^icon^by^id:count.id:count^slots")
 -- (1.3.3 added "^slots" at the end; older versions read it as part of the item list and skip it)
 -- Hello: "*=1" (we understand K) and "*<tab>=<rev>" per tab we hold.
+-- Bank log: "J~tab~rev~i~n~by^entry;entry" (entry "k,who,id,count,a,b,time", numbers base 36);
+-- hello "*L=1" and "*L<tab>=<rev>".
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local B = {}
@@ -137,30 +138,57 @@ end
 --------------------------------------------------------------------------------
 -- Sending (whoever starts first wins; others holding the same revision stand down)
 --------------------------------------------------------------------------------
-local pending = {}    -- [tab] = { rev, started }
-local incoming = {}   -- [tab#rev] = { n, got, parts, t }
+local pending = {}    -- [kind .. tab] = { rev, started }
+local incoming = {}   -- [kind .. tab#rev] = { n, got, parts, t }
 
-function B.Send(tab, delay)
-    local rev = Rev(tab)
+-- send one tab's stock (K) or log (J) in chunks; revFn/bodyFn read it fresh when it goes out
+local function SendKind(kind, tab, delay, revFn, bodyFn)
+    local rev = revFn(tab)
     if not rev or not GH.Comm then return end
-    local p = pending[tab]
+    local key = kind .. tab
+    local p = pending[key]
     if p and p.rev >= rev then return end
     local pend = { rev = rev }
-    pending[tab] = pend
+    pending[key] = pend
     C_Timer.After(delay or 0, function()
-        if pending[tab] ~= pend then return end
-        if Rev(tab) ~= rev then pending[tab] = nil; return end
-        local body = Body(tab) or ""
+        if pending[key] ~= pend then return end
+        if revFn(tab) ~= rev then pending[key] = nil; return end
+        local body = bodyFn(tab) or ""
         local n = math.max(1, math.ceil(#body / CHUNK))
-        if n > 60 then pending[tab] = nil; return end
-        local head = "K~" .. tab .. "~" .. GH.To36(rev) .. "~"
-        local function Live() return pending[tab] == pend end
+        if n > 60 then pending[key] = nil; return end
+        local head = kind .. "~" .. tab .. "~" .. GH.To36(rev) .. "~"
+        local function Live() return pending[key] == pend end
         for i = 1, n do
             GH.Comm.Push(head .. i .. "~" .. n .. "~" .. body:sub((i - 1) * CHUNK + 1, i * CHUNK), Live,
-                i == n and function() pending[tab] = nil end or nil,
+                i == n and function() pending[key] = nil end or nil,
                 i == 1 and function() pend.started = true end or nil)
         end
     end)
+end
+
+function B.Send(tab, delay) SendKind("K", tab, delay, Rev, Body) end
+
+-- collect chunks; returns tab, rev, body once a message is complete
+local function Collect(kind, text, have)
+    local tab, rev36, i, n, piece = text:match("^" .. kind .. "~(%d+)~(%w+)~(%d+)~(%d+)~(.*)$")
+    tab = tonumber(tab)
+    local rev = rev36 and GH.From36(rev36)
+    i, n = tonumber(i), tonumber(n)
+    if not tab or not rev or tab < 0 or tab > MAX_TABS or not n or n < 1 or n > 60 or i < 1 or i > n then return end
+    local p = pending[kind .. tab]
+    if p and not p.started and p.rev <= rev then pending[kind .. tab] = nil end
+    if (have(tab) or 0) >= rev then return end
+    local key = kind .. tab .. "#" .. rev
+    local a = incoming[key]
+    if not a then
+        a = { n = n, got = 0, parts = {}, t = GetTime() }
+        incoming[key] = a
+    end
+    if a.n ~= n then return end
+    if not a.parts[i] then a.parts[i] = piece; a.got = a.got + 1 end
+    if a.got < a.n then return end
+    incoming[key] = nil
+    return tab, rev, table.concat(a.parts)
 end
 
 local function Apply(tab, rev, body)
@@ -192,33 +220,23 @@ local function Apply(tab, rev, body)
 end
 
 function B.Receive(text)
-    local tab, rev36, i, n, piece = text:match("^K~(%d+)~(%w+)~(%d+)~(%d+)~(.*)$")
-    tab = tonumber(tab)
-    local rev = rev36 and GH.From36(rev36)
-    i, n = tonumber(i), tonumber(n)
-    if not tab or not rev or tab < 0 or tab > MAX_TABS or not n or n < 1 or n > 60 or i < 1 or i > n then return end
-    local p = pending[tab]
-    if p and not p.started and p.rev <= rev then pending[tab] = nil end
-    if (Rev(tab) or 0) >= rev then return end
-    local key = tab .. "#" .. rev
-    local a = incoming[key]
-    if not a then
-        a = { n = n, got = 0, parts = {}, t = GetTime() }
-        incoming[key] = a
-    end
-    if a.n ~= n then return end
-    if not a.parts[i] then a.parts[i] = piece; a.got = a.got + 1 end
-    if a.got < a.n then return end
-    incoming[key] = nil
-    Apply(tab, rev, table.concat(a.parts))
+    local tab, rev, body = Collect("K", text, Rev)
+    if tab then Apply(tab, rev, body) end
 end
 
--- Hello items: "*=1" and one per tab (0 = gold)
+local LogRev   -- below
+
+-- Hello items: "*=1" and one per tab (0 = gold); "*L=1" and one per bank log
 function B.HelloItems(items)
     items[#items + 1] = "*=1"
     for tab = 0, MAX_TABS do
         local rev = Rev(tab)
         if rev then items[#items + 1] = "*" .. tab .. "=" .. GH.To36(rev) end
+    end
+    items[#items + 1] = "*L=1"
+    for tab = 0, MAX_TABS do
+        local rev = LogRev(tab)
+        if rev then items[#items + 1] = "*L" .. tab .. "=" .. GH.To36(rev) end
     end
 end
 
@@ -228,6 +246,11 @@ function B.Answer(theirs)
     for tab = 0, MAX_TABS do
         local rev = Rev(tab)
         if rev and (theirs["*" .. tab] or 0) < rev then B.Send(tab, 5 + math.random() * 12) end
+    end
+    if not theirs["*L"] then return end
+    for tab = 0, MAX_TABS do
+        local rev = LogRev(tab)
+        if rev and (theirs["*L" .. tab] or 0) < rev then B.SendLog(tab, 8 + math.random() * 14) end
     end
 end
 
@@ -279,6 +302,70 @@ local function When(now, y, mo, d, h)
     return now - ((((y or 0) * 12 + (mo or 0)) * 30 + (d or 0)) * 24 + (h or 0)) * 3600
 end
 
+--------------------------------------------------------------------------------
+-- Sharing the bank log (newest read of each tab wins, like the stock)
+--------------------------------------------------------------------------------
+local LOG_KEEP = 25
+local KIND_OUT = { deposit = "d", withdraw = "w", move = "m", repair = "r", depositSummary = "s", buyTab = "b", withdrawForTab = "f" }
+local KIND_IN = {}
+for k, v in pairs(KIND_OUT) do KIND_IN[v] = k end
+
+function LogRev(tab)
+    local gb = B.Data()
+    local L = gb and gb.blog and gb.blog[tab]
+    return L and L.r
+end
+
+local function LClean(s) return (tostring(s or ""):gsub("[~%^;,]", " ")) end
+local function N36(v) return v and GH.To36(math.max(0, math.floor(v))) or "" end
+
+local function LogBody(tab)
+    local gb = B.Data()
+    local L = gb and gb.blog and gb.blog[tab]
+    if not L then return nil end
+    local parts = {}
+    for _, e in ipairs(L.e or {}) do
+        local k = KIND_OUT[e.k]
+        if k and #parts < LOG_KEEP then
+            parts[#parts + 1] = table.concat({ k, LClean(e.who), N36(e.id), N36(e.c),
+                tonumber(e.a) and tostring(e.a) or "", tonumber(e.b) and tostring(e.b) or "", N36(e.t) }, ",")
+        end
+    end
+    return LClean(L.by) .. "^" .. table.concat(parts, ";")
+end
+
+function B.SendLog(tab, delay) SendKind("J", tab, delay, LogRev, LogBody) end
+
+function B.ReceiveLog(text)
+    local tab, rev, body = Collect("J", text, LogRev)
+    if not tab then return end
+    local gb = Store()
+    if not gb then return end
+    local by, list = body:match("^([^%^]*)%^(.*)$")
+    if not by then return end
+    local e = {}
+    for entry in list:gmatch("[^;]+") do
+        local k, who, id, c, a, b, t = entry:match("^(%a),([^,]*),(%w*),(%w*),(%d*),(%d*),(%w*)$")
+        if k and KIND_IN[k] then
+            e[#e + 1] = { k = KIND_IN[k], who = who ~= "" and GH.Canon(who) or nil, id = GH.From36(id), c = GH.From36(c),
+                a = tonumber(a), b = tonumber(b), t = GH.From36(t) or rev }
+        end
+    end
+    gb.blog = gb.blog or {}
+    gb.blog[tab] = { r = rev, by = by ~= "" and GH.Canon(by) or nil, e = e }
+    GH.Fire("GBANK")
+end
+
+-- same entries (who / what / how many), ignoring the times, which shift with every read
+local function SameLog(old, new)
+    if not old or not old.e or #old.e ~= #new then return false end
+    for i, a in ipairs(new) do
+        local b = old.e[i]
+        if a.k ~= b.k or a.who ~= b.who or a.id ~= b.id or a.c ~= b.c or a.a ~= b.a or a.b ~= b.b then return false end
+    end
+    return true
+end
+
 local function ReadLogs()
     if not LOG_API then return end
     local gb = Store()
@@ -286,7 +373,7 @@ local function ReadLogs()
     gb.blog = gb.blog or {}
     local now, me = GetServerTime(), GH.Me()
     local tabs = math.min(GetNumGuildBankTabs() or 0, MAX_TABS)
-    local any = false
+    local changed = {}
     for tab = 1, tabs do
         local _, _, viewable = GetGuildBankTabInfo(tab)
         local n = viewable and GetNumGuildBankTransactions(tab) or 0
@@ -299,8 +386,10 @@ local function ReadLogs()
                     e[#e + 1] = { k = kind, who = who, id = id, c = count, a = a, b = b, t = When(now, y, mo, d, h) }
                 end
             end
-            gb.blog[tab] = { r = now, by = me, e = e }
-            any = true
+            if not SameLog(gb.blog[tab], e) then
+                gb.blog[tab] = { r = math.max(now, (LogRev(tab) or 0) + 1), by = me, e = e }
+                changed[#changed + 1] = tab
+            end
         end
     end
     if GetNumGuildBankMoneyTransactions and GetGuildBankMoneyTransaction then
@@ -311,15 +400,21 @@ local function ReadLogs()
                 local kind, who, amount, y, mo, d, h = GetGuildBankMoneyTransaction(i)
                 if kind then e[#e + 1] = { k = kind, who = who, c = amount, t = When(now, y, mo, d, h) } end
             end
-            gb.blog[0] = { r = now, by = me, e = e }
-            any = true
+            if not SameLog(gb.blog[0], e) then
+                gb.blog[0] = { r = math.max(now, (LogRev(0) or 0) + 1), by = me, e = e }
+                changed[#changed + 1] = 0
+            end
         end
     end
     -- tabs the bank no longer has
-    for tab in pairs(gb.blog) do
-        if tab > tabs then gb.blog[tab] = nil end
+    if tabs > 0 then
+        for tab in pairs(gb.blog) do
+            if tab > tabs then gb.blog[tab] = nil end
+        end
     end
-    if any then GH.Fire("GBANK") end
+    if #changed == 0 then return end
+    for i, tab in ipairs(changed) do B.SendLog(tab, 2 + i * 0.3) end
+    GH.Fire("GBANK")
 end
 
 --------------------------------------------------------------------------------

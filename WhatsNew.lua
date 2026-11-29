@@ -18,9 +18,12 @@ WN.ENTRIES = {
             "Bank tab: recipe items are tagged Known, Learnable or Unlearned, and crafting reagents are tagged Reagent. Pick a recipe item to see who knows it and who in the guild could learn it.",
             "Bank tab: pick a reagent to see which guild recipes use it (and which recipes nobody has learned yet), or pick something a guildmate can make and click Request a craft.",
             "Bank tab: Sort > Type groups folds the list under one header per item type. Click a header to fold or unfold it.",
-            "Bank tab: the Bank log. Switch the right side from Summary to Bank log to see who put in or took out what (items and gold), newest first. It's read when you open the guild bank.",
+            "Bank tab: the Bank log. Switch the right side from Summary to Bank log to see who put in or took out what (items and gold), newest first. It's shared with the guild whenever someone opens the guild bank.",
+            "Bank tab: an Export button under the summary opens a copy box with the bank stock, ready to paste into Discord (by tab or as one list).",
         },
         improved = {
+            "Bank summary: Recent changes shows the net change, so an item taken out and put back no longer shows twice.",
+            "Officer alt links are only accepted from members whose rank can edit officer notes.",
             "Bank list: with one tab in view, the last column shows the item's type (Cloth, Leather...) instead of the tab name on every line. Item icons have a quality-colored edge.",
             "Bank summary: each tab shows how many of its slots are used, orange when nearly full and red when full.",
         },

@@ -11,7 +11,11 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Bank item detail: recipe items show what they teach, who already knows it, and who could learn it (with their skill). Reagents show "Used in N guild recipes" and, separately, the recipes nobody has learned yet that use them.
 - Bank item detail: **Request a craft** button for anything a guildmate can make. It opens the item on the Crafting tab, where you pick the amount and delivery.
 - Bank tab: Sort dropdown adds **Type groups**: the list folds under one header per item type (Trade Goods, Recipe, Consumable...) with its item count and total. Click a header to fold or unfold it; folded groups are remembered.
-- Bank tab: **Bank log**. With no item picked, a dropdown on the right switches between Summary and the game's own guild bank log: deposits, withdrawals, moves and gold (repairs, loot share, tab purchases), newest first, with who and when. Follows the Tab dropdown (gold shows under All tabs). Read when you open the guild bank, for the tabs you can see, and kept on your side only (not shared).
+- Bank tab: **Bank log**. With no item picked, a dropdown on the right switches between Summary and the game's own guild bank log: deposits, withdrawals, moves and gold (repairs, loot share, tab purchases), newest first, with who and when. Follows the Tab dropdown (gold shows under All tabs). Read when someone opens the guild bank, for the tabs they can see.
+- Bank log is **shared** with the guild like the stock (new message J, hello "*L=1"; older versions ignore it). Each tab's log keeps its own read, newest wins; a read that changed nothing isn't re-sent.
+- Bank summary: **Recent changes** shows the net change per item and tab, so something taken out and put back (-1 then +1) drops out.
+- Bank tab: **Export** button (bottom of the summary, with no item picked) opens a copy box with the stock in view (follows the Tab, Type and search), formatted for Discord. Layout dropdown: By tab / One list (totals). Shows the character count and warns past Discord's 2000 per message.
+- Officer alt links now name the officer who set them, and other members drop a link unless that player's guild rank can edit officer notes (older versions' links, which carry no name, are still taken).
 
 ## 1.3.2
 - Bank tab: **Refresh** button next to the Sort dropdown. While you're at the guild bank it reads every tab again and shares it; away from the bank it's greyed out.

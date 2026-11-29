@@ -508,6 +508,24 @@ function GH.IsOfficerKey(key) return type(key) == "string" and key:sub(1, 2) == 
 
 function GH.IsOfficer() return CanEditOfficerNote and CanEditOfficerNote() and true or false end
 
+-- Can this guild member edit officer notes (by their rank)? Guild Master always; else the
+-- rank's "Edit Officer Note" permission (flag 12). Unknown member = no. If the client gives
+-- no rank permissions, only the Guild Master and the rank right under them count.
+local EDIT_ONOTE = 12
+function GH.MemberIsOfficer(full)
+    if not full then return false end
+    if full == GH.Me() then return GH.IsOfficer() end
+    local e = GH.RosterEntry(full)
+    if not e or not e.rank then return false end
+    if e.rank == 0 then return true end
+    local api = C_GuildInfo and C_GuildInfo.GuildControlGetRankFlags
+    if api then
+        local ok, flags = pcall(api, e.rank + 1)
+        if ok and type(flags) == "table" and flags[EDIT_ONOTE] ~= nil then return flags[EDIT_ONOTE] and true or false end
+    end
+    return e.rank <= 1
+end
+
 local function OfficerKey(main)
     local h = 5381
     for i = 1, #main do h = (h * 33 + main:lower():byte(i)) % 2147483647 end
@@ -557,7 +575,7 @@ function GH.SetOfficerLink(alt, mainText)
             for _, a in ipairs(L.a or {}) do
                 if InGuild(a) == alt then hit = true else keep[#keep + 1] = a end
             end
-            if hit then Save(key, { m = L.m, a = keep, rev = L.rev }) end
+            if hit then Save(key, { m = L.m, a = keep, rev = L.rev, s = GH.Me() }) end
         end
     end
     if main then
@@ -570,7 +588,7 @@ function GH.SetOfficerLink(alt, mainText)
             for _, x in ipairs(L.a or {}) do a[#a + 1] = x end
             a[#a + 1] = alt
             table.sort(a)
-            Save(key, { m = main, a = a, rev = L.rev })
+            Save(key, { m = main, a = a, rev = L.rev, s = GH.Me() })
         end
     end
     GH.BuildAlts()
@@ -581,14 +599,17 @@ function GH.SetOfficerLink(alt, mainText)
     return main or true
 end
 
--- A link from the guild (Comm); the newest revision wins
-function GH.ReceiveLink(acct, rev, main, alts)
+-- A link from the guild (Comm); the newest revision wins. Officer links (1.3.3+) name the
+-- officer who set them and are dropped unless that member's rank can edit officer notes;
+-- links from older versions carry no name and are still taken.
+function GH.ReceiveLink(acct, rev, main, alts, setBy)
     local g = GH.Guild()
     if not g or not acct or not rev or acct == GH.db.acct then return end
+    if GH.IsOfficerKey(acct) and setBy and not GH.MemberIsOfficer(setBy) then return end
     g.links = g.links or {}
     local have = g.links[acct]
     if have and (have.rev or 0) >= rev then return end
-    g.links[acct] = { rev = rev, m = main, a = alts }
+    g.links[acct] = { rev = rev, m = main, a = alts, s = setBy }
     GH.BuildAlts()
     GH.Fire("ALTS")
 end

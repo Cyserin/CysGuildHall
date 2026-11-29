@@ -12,6 +12,7 @@
 --   B  several craft requests in one message (1.1.0+, only to members whose hello has "&=1")
 --   A  a player's main + alts (1.1.0+, only to members whose hello has "!=1")
 --   K  one guild bank tab's stock, or the bank's gold (1.3.0+, hello "*=1"; see Bank.lua)
+--   J  one guild bank tab's log, or the gold log (1.3.3+, hello "*L=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
 -- Sends are throttled and wait while you are in combat.
@@ -681,6 +682,8 @@ function C.SendLink(acct, delay)
         if not cur or (cur.rev or 0) ~= pend.rev then pendingLink[acct] = nil; return end
         local text = "A~" .. acct .. "~" .. GH.To36(pend.rev) .. "~" .. OutName(cur.m) .. "~"
         local alts = {}
+        -- officer links carry the officer who set them as "@Name" (older versions skip it: not a member)
+        if GH.IsOfficerKey(acct) and cur.s then alts[1] = "@" .. OutName(cur.s) end
         for _, a in ipairs(cur.a or {}) do
             if #text + #table.concat(alts, ",") + #a + 2 > 250 then break end
             alts[#alts + 1] = OutName(a)
@@ -696,9 +699,12 @@ local function OnLink(text, sender, senderRealm)
     if not rev then return end
     local p = pendingLink[acct]
     if p and not p.started and p.rev <= rev then pendingLink[acct] = nil end
-    local alts = {}
-    for a in list:gmatch("[^,]+") do alts[#alts + 1] = InName(a, senderRealm) end
-    GH.ReceiveLink(acct, rev, InName(main, senderRealm), alts)
+    local alts, setBy = {}, nil
+    for a in list:gmatch("[^,]+") do
+        if a:sub(1, 1) == "@" then setBy = InName(a:sub(2), senderRealm)
+        else alts[#alts + 1] = InName(a, senderRealm) end
+    end
+    GH.ReceiveLink(acct, rev, InName(main, senderRealm), alts, setBy)
 end
 
 --------------------------------------------------------------------------------
@@ -797,6 +803,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         OnList(text)
     elseif kind == "K" then
         if GH.Bank then GH.Bank.Receive(text) end
+    elseif kind == "J" then
+        if GH.Bank and GH.Bank.ReceiveLog then GH.Bank.ReceiveLog(text) end
     elseif kind == "W" then
         OnAsk(text)
     elseif kind == "X" then

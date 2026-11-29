@@ -8,7 +8,8 @@
 -- changes; pick an item to see it per tab, who in the guild can craft it, and how it ties
 -- into guild crafting (recipe items: who knows it / who could learn it; reagents: which
 -- guild recipes use it). With nothing picked, a dropdown switches the right side between
--- the summary and the game's own bank log (who put in / took out what).
+-- the summary and the game's own bank log (who put in / took out what), and Export opens a
+-- copy box with the stock in view, ready to paste into Discord.
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -176,7 +177,7 @@ local function Types()
     return out
 end
 
-local function List()
+local function List(flat)
     local byId, out, total = {}, {}, 0
     for _, e in ipairs(GH.Bank.Tabs()) do
         if state.tab == 0 or state.tab == e.tab then
@@ -202,7 +203,7 @@ local function List()
         end
     end
     local kinds = #out
-    if state.sort ~= "group" then
+    if flat or state.sort ~= "group" then
         table.sort(out, SORTS[state.sort] or SORTS.name)
         return out, total, kinds
     end
@@ -292,24 +293,40 @@ local function Summary()
         lines[#lines + 1] = ("%s|cffffffff%s|r  |cffd6c49e%d %s|r%s"):format(icon, TabName(e.tab), n, n == 1 and "item" or "items", slots)
         lines[#lines + 1] = ("      |cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or "")
     end
-    -- recent changes (seen by this client), one line per item, newest first
-    local changes = {}
-    for _, entry in ipairs(GH.Bank.Log()) do
-        local ids = {}
-        for id in pairs(entry.d) do ids[#ids + 1] = id end
-        table.sort(ids, function(a, b) return math.abs(entry.d[a]) > math.abs(entry.d[b]) end)
-        for _, id in ipairs(ids) do
-            if #changes >= 8 then break end
-            local v = entry.d[id]
-            changes[#changes + 1] = ("%s  %s  |cff8a8a8a\194\183 %s \194\183 %s|r"):format(
-                v > 0 and ("|cff4ade80+" .. v .. "|r") or ("|cffff6060" .. v .. "|r"),
-                "|cff" .. QualityHex(id) .. Name(id) .. "|r", TabName(entry.tab), Ago(entry.r))
+    -- recent changes (seen by this client): the net change per item and tab, so something
+    -- taken out and put back (-1 then +1) drops out; newest first
+    local net, order = {}, {}
+    local log = GH.Bank.Log()
+    for _, entry in ipairs(log) do
+        for id, v in pairs(entry.d) do
+            local k = entry.tab .. ":" .. id
+            local n = net[k]
+            if not n then
+                n = { tab = entry.tab, id = id, v = 0, r = entry.r }
+                net[k] = n
+                order[#order + 1] = n
+            end
+            n.v = n.v + v
         end
-        if #changes >= 8 then break end
+    end
+    local kept = {}
+    for _, n in ipairs(order) do if n.v ~= 0 then kept[#kept + 1] = n end end
+    table.sort(kept, function(a, b)
+        if a.r ~= b.r then return a.r > b.r end
+        return math.abs(a.v) > math.abs(b.v)
+    end)
+    local changes = {}
+    for i = 1, math.min(8, #kept) do
+        local n = kept[i]
+        changes[i] = ("%s  %s  |cff8a8a8a\194\183 %s \194\183 %s|r"):format(
+            n.v > 0 and ("|cff4ade80+" .. n.v .. "|r") or ("|cffff6060" .. n.v .. "|r"),
+            "|cff" .. QualityHex(n.id) .. Name(n.id) .. "|r", TabName(n.tab), Ago(n.r))
     end
     lines[#lines + 1] = " "
     lines[#lines + 1] = Head("Recent changes")
-    if #changes == 0 then
+    if #changes == 0 and #log > 0 then
+        lines[#lines + 1] = "|cff8a8a8aNothing changed overall (what went out came back in).|r"
+    elseif #changes == 0 then
         lines[#lines + 1] = "|cff8a8a8aNothing yet. Changes show up here from the next time the bank is read.|r"
     else
         for _, l in ipairs(changes) do lines[#lines + 1] = l end
@@ -411,6 +428,7 @@ local function PaintDetail()
     local id = state.sel
     d.btn:Hide()
     d.view:Hide()
+    d.export:Hide()
     if not GH.Bank.HasData() then
         d.body:Hide()
         d.none:SetText("Nobody has shared the guild bank yet.\n\nOpen the guild bank once (anyone running Guild Hall who can see a tab) and its contents show here for the whole guild.")
@@ -425,9 +443,10 @@ local function PaintDetail()
         d.sub:SetText("")
         d.view:Show()
         if d.view.Refresh then d.view:Refresh() end
+        d.export:Show()
         d.text:ClearAllPoints()
         d.text:SetPoint("TOPLEFT", 10, -38)
-        d.text:SetPoint("BOTTOMRIGHT", -10, 10)
+        d.text:SetPoint("BOTTOMRIGHT", -10, 40)
         d.text:SetText(state.view == "log" and LogText() or Summary())
         return
     end
@@ -770,7 +789,7 @@ function UI.Build(frame)
     d.view:HookScript("OnEnter", function(s)
         GameTooltip:SetOwner(s, "ANCHOR_TOP")
         GameTooltip:SetText("Summary / Bank log", 1, 1, 1)
-        GameTooltip:AddLine("Bank log is the game's own guild bank log, read when you open the guild bank (the tabs you can see). It's kept on your side only, not shared with the guild.", 0.84, 0.77, 0.62, true)
+        GameTooltip:AddLine("Bank log is the game's own guild bank log, read when someone running Guild Hall opens the guild bank (the tabs they can see) and shared with the guild.", 0.84, 0.77, 0.62, true)
         GameTooltip:Show()
     end)
     d.view:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -791,7 +810,182 @@ function UI.Build(frame)
         GameTooltip:Show()
     end)
     d.btn:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    -- Export (only while no item is picked): copy box for Discord
+    d.export = S.Button(d, 90, 22, "Export")
+    d.export:SetPoint("BOTTOMLEFT", 10, 10)
+    d.export:Hide()
+    d.export:SetScript("OnClick", function() UI.ShowExport() end)
+    d.export:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Export for Discord", 1, 1, 1)
+        GameTooltip:AddLine("Opens a box with the bank stock in view (follows the Tab, Type and search) to copy and paste into Discord.", 0.84, 0.77, 0.62, true)
+        GameTooltip:Show()
+    end)
+    d.export:HookScript("OnLeave", function() GameTooltip:Hide() end)
     return panel
+end
+
+--------------------------------------------------------------------------------
+-- Export: plain text for Discord (bold headers, one item per line)
+--------------------------------------------------------------------------------
+local DISCORD_MAX = 2000
+local export
+local exportMode = "tab"
+
+local function PlainMoney(c)
+    c = c or 0
+    local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local t = {}
+    if g > 0 then t[#t + 1] = g .. "g" end
+    if sv > 0 then t[#t + 1] = sv .. "s" end
+    if cp > 0 or #t == 0 then t[#t + 1] = cp .. "c" end
+    return table.concat(t, " ")
+end
+
+local function ExportText()
+    local list = List(true)
+    local keep = {}
+    for _, it in ipairs(list) do keep[it.id] = it end
+    local gb = GH.Bank.Data()
+    local out = {}
+    local gname = GetGuildInfo("player")
+    local _, new = ViewAge()
+    out[1] = "**Guild bank" .. (gname and (" - " .. gname) or "") .. "**" .. (new and (" (updated " .. Ago(new) .. ")") or "")
+    if state.tab == 0 and gb and gb.money then out[#out + 1] = "Gold: " .. PlainMoney(gb.money.c) end
+    local filt = {}
+    if state.type ~= "all" then
+        for _, it in ipairs(list) do filt[1] = it.typ; break end
+    end
+    if state.query ~= "" then filt[#filt + 1] = "\"" .. state.query .. "\"" end
+    if #filt > 0 then out[#out + 1] = "Only: " .. table.concat(filt, ", ") end
+    local function Line(id, c) return c .. "x " .. keep[id].name end
+    if exportMode == "tab" then
+        for _, e in ipairs(GH.Bank.Tabs()) do
+            if state.tab == 0 or state.tab == e.tab then
+                local ids = {}
+                for id in pairs(e.t.items or {}) do if keep[id] then ids[#ids + 1] = id end end
+                if #ids > 0 then
+                    table.sort(ids, function(a, b) return keep[a].name < keep[b].name end)
+                    out[#out + 1] = ""
+                    out[#out + 1] = "**" .. TabName(e.tab) .. "**" .. (e.t.s and (" (" .. e.t.s .. "/" .. GH.Bank.Slots() .. " slots)") or "")
+                    for _, id in ipairs(ids) do out[#out + 1] = Line(id, e.t.items[id]) end
+                end
+            end
+        end
+    else
+        table.sort(list, function(a, b) return a.name < b.name end)
+        out[#out + 1] = ""
+        for _, it in ipairs(list) do out[#out + 1] = Line(it.id, it.count) end
+    end
+    if #list == 0 then out[#out + 1] = "(nothing)" end
+    return table.concat(out, "\n")
+end
+
+local function FillExport()
+    local text = ExportText()
+    export.edit:SetText(text)
+    export.edit:SetCursorPosition(0)
+    export.edit:HighlightText()
+    export.edit:SetFocus()
+    export.sf:SetVerticalScroll(0)
+    local n = #text
+    if n > DISCORD_MAX then
+        export.count:SetText(("|cffff6060%d characters|r: over Discord's %d per message. Pick one tab or type, or paste it in parts."):format(n, DISCORD_MAX))
+    else
+        export.count:SetText(("%d characters (Discord allows %d per message)"):format(n, DISCORD_MAX))
+    end
+    if export.mode.Refresh then export.mode:Refresh() end
+end
+
+local function BuildExport()
+    local T = S.T()
+    local W, H = 420, 440
+    export = CreateFrame("Frame", "CysGuildHallBankExport", UIParent)
+    export:SetSize(W, H)
+    export:SetFrameStrata("DIALOG")
+    export:SetClampedToScreen(true)
+    export:SetMovable(true)
+    export:EnableMouse(true)
+    export:RegisterForDrag("LeftButton")
+    export:SetScript("OnDragStart", export.StartMoving)
+    export:SetScript("OnDragStop", export.StopMovingOrSizing)
+    export:SetPoint("CENTER", 0, 40)
+    S.Chrome(export)
+    tinsert(UISpecialFrames, "CysGuildHallBankExport")
+
+    local header = CreateFrame("Frame", nil, export)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(30)
+    S.HeaderBg(header)
+    local icon = header:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(S.LOGO)
+    icon:SetSize(22, 22)
+    icon:SetPoint("LEFT", 9, 0)
+    local title = S.Text(header, 14, T.brand)
+    title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
+    title:SetText("Export guild bank")
+    local x = S.Close(header)
+    x:SetPoint("RIGHT", -4, 0)
+    x:SetScript("OnClick", function() export:Hide() end)
+
+    local lbl = S.Text(export, 11, SOFT)
+    lbl:SetPoint("TOPLEFT", 16, -46)
+    lbl:SetText("Layout")
+    export.mode = S.Dropdown(export, 130, 22, function()
+        return { { "tab", "By tab" }, { "list", "One list (totals)" } }
+    end, function() return exportMode end, function(v) exportMode = v; FillExport() end)
+    export.mode:SetPoint("LEFT", lbl, "RIGHT", 8, 0)
+
+    local box = S.Panel(export, T.field)
+    box:SetPoint("TOPLEFT", 14, -76)
+    box:SetPoint("BOTTOMRIGHT", -14, 70)
+    local sf = CreateFrame("ScrollFrame", nil, box)
+    sf:SetPoint("TOPLEFT", 8, -8)
+    sf:SetPoint("BOTTOMRIGHT", -8, 8)
+    local edit = CreateFrame("EditBox", nil, sf)
+    edit:SetMultiLine(true)
+    edit:SetAutoFocus(false)
+    edit:SetWidth(W - 44)
+    S.SetFont(edit, 12)
+    edit:SetTextColor(T.text[1], T.text[2], T.text[3])
+    edit:SetScript("OnEscapePressed", function() export:Hide() end)
+    edit:SetScript("OnCursorChanged", function(_, _, y, _, h)
+        local top, view = sf:GetVerticalScroll(), sf:GetHeight()
+        y = -y
+        if y < top then sf:SetVerticalScroll(y)
+        elseif y + h > top + view then sf:SetVerticalScroll(y + h - view) end
+    end)
+    sf:SetScrollChild(edit)
+    sf:EnableMouseWheel(true)
+    sf:SetScript("OnMouseWheel", function(self, delta)
+        local max = math.max(0, edit:GetHeight() - self:GetHeight())
+        self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40)))
+    end)
+    box:EnableMouse(true)
+    box:SetScript("OnMouseDown", function() edit:SetFocus() end)
+    export.edit, export.sf = edit, sf
+
+    export.count = S.Text(export, 11, SOFT)
+    export.count:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
+    export.count:SetPoint("RIGHT", export, "RIGHT", -16, 0)
+    export.count:SetJustifyH("LEFT")
+    local hint = S.Text(export, 11, SOFT)
+    hint:SetPoint("BOTTOMLEFT", 16, 20)
+    hint:SetText("Ctrl+C to copy, then paste in Discord.")
+    local sel = S.Button(export, 90, 24, "Select all")
+    sel:SetPoint("BOTTOMRIGHT", -112, 14)
+    sel:SetScript("OnClick", function() edit:SetFocus(); edit:HighlightText() end)
+    local close = S.Button(export, 90, 24, "Close")
+    close:SetPoint("BOTTOMRIGHT", -14, 14)
+    close:SetScript("OnClick", function() export:Hide() end)
+end
+
+function UI.ShowExport()
+    if not GH.Bank.HasData() then return end
+    if not export then BuildExport() end
+    export:Show()
+    FillExport()
 end
 
 local function Soon()
