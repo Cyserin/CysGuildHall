@@ -407,6 +407,79 @@ function I.RecipeItemGap(itemID, name)
     return nil
 end
 
+-- Every recipe a recipe item teaches (matched by name, BoP included); nil = not a recipe item
+function I.RecipesTaught(itemID, name)
+    if not GH.db or not GH.Prof or not GH.Prof.RecipeItemKey then return nil end
+    if (not name or name == "") and itemID then name = C_Item.GetItemNameByID(itemID) end
+    local isRecipe = false
+    if itemID and C_Item.GetItemInfoInstant then
+        local ok, _, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemID)
+        isRecipe = ok and classID == 9
+    end
+    local k = GH.Prof.RecipeItemKey(name, isRecipe)
+    if not k then return nil end
+    I.Build()
+    return RecipeItemIndex()[k]
+end
+
+-- Profession of a recipe: cached on it, else found in the shared full lists
+function I.ProfOf(recipeID)
+    local c = GH.db.recipes[recipeID]
+    if c and c.p then return c.p end
+    for pid, list in pairs(GH.db.allRecipes) do
+        for _, id in ipairs(list) do
+            if id == recipeID then
+                if c then c.p = pid end
+                return pid
+            end
+        end
+    end
+end
+
+-- Guild members with the recipe's profession: who knows it and who could learn it.
+-- Returns knows, learners (each { name, s, m, online }, online first then skill), pid.
+function I.Learners(recipeID)
+    local g = GH.Guild()
+    local pid = I.ProfOf(recipeID)
+    if not g or not pid then return {}, {}, pid end
+    local knows, learn = {}, {}
+    for name, m in pairs(g.members) do
+        local p = m.profs and m.profs[pid]
+        if p then
+            local has = false
+            for _, id in ipairs(p.r or {}) do
+                if id == recipeID then has = true; break end
+            end
+            local e = { name = name, s = p.s or 0, m = p.m or 0, online = GH.IsOnline(name) or false }
+            if has then knows[#knows + 1] = e else learn[#learn + 1] = e end
+        end
+    end
+    return SortCrafters(knows), SortCrafters(learn), pid
+end
+
+-- Reagent -> guild-known recipes that use it
+local byReagent, reagentDirty = {}, true
+GH.Listen("DATA", function() reagentDirty = true end)
+GH.Listen("INDEX", function() reagentDirty = true end)
+GH.Listen("GUILD", function() reagentDirty = true end)
+
+function I.RecipesUsing(itemID)
+    I.Build()
+    if reagentDirty then
+        reagentDirty = false
+        wipe(byReagent)
+        for rid in pairs(byRecipe) do
+            local c = GH.db.recipes[rid]
+            for _, rg in ipairs(c and c.r or {}) do
+                local l = byReagent[rg[1]]
+                if not l then l = {}; byReagent[rg[1]] = l end
+                l[#l + 1] = rid
+            end
+        end
+    end
+    return byReagent[itemID]
+end
+
 --------------------------------------------------------------------------------
 -- Item type of a recipe's product: group (e.g. "Weapon") + category ("One-Handed Swords")
 --------------------------------------------------------------------------------
@@ -2455,6 +2528,18 @@ function W.OpenProfession(pid)
     if frame.search:GetText() ~= "" then frame.search:SetText("") end
     I.Build()
     SetFilter(pid and profs[pid] and pid or nil, nil)
+end
+
+-- open the Crafting tab on one recipe (Bank tab "Request a craft")
+function W.OpenRecipe(recipeID, query)
+    if not GH.db or not recipeID then return end
+    if not frame then Build() end
+    frame:Show()
+    if state.tab ~= "craft" then SetTab("craft") end
+    state.prof, state.cat = nil, nil
+    if query and frame.search:GetText() ~= query then frame.search:SetText(query) end
+    state.selected, state.req = recipeID, nil
+    Paint()
 end
 
 function W.Open(query, tab)

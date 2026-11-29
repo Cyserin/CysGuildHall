@@ -4,7 +4,9 @@
 -- item with the count and the tab it sits in (or its type, when there's only one tab in
 -- view). Tab, Type and Sort dropdowns, search.
 -- Right: the bank's gold, its tabs (slots used, who read each one and when) and recent
--- changes; pick an item to see it per tab and who in the guild can craft it.
+-- changes; pick an item to see it per tab, who in the guild can craft it, and how it ties
+-- into guild crafting (recipe items: who knows it / who could learn it; reagents: which
+-- guild recipes use it).
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -94,6 +96,42 @@ local function Money(c)
     return tostring(math.floor((c or 0) / 10000)) .. "g"
 end
 
+-- How an item ties into guild crafting, for the list tag:
+-- recipe items -> "known" (someone knows it), "learn" (a member with the profession doesn't
+-- know it yet), "nobody" (nobody in the guild has that profession); reagents -> "reagent".
+local craftCache = {}   -- [itemID] = { kind, ids } (false = no tie), cleared when guild data changes
+local function Craft(id, name)
+    local hit = craftCache[id]
+    if hit ~= nil then
+        if hit then return hit[1], hit[2] end
+        return nil
+    end
+    local I = GH.Index
+    if not I or not I.RecipesTaught then return nil end
+    local kind, ids
+    local taught = I.RecipesTaught(id, name)
+    if taught then
+        kind, ids = "nobody", taught
+        for _, rid in ipairs(taught) do
+            local knows, learners = I.Learners(rid)
+            if #knows > 0 then kind = "known"; break end
+            if #learners > 0 then kind = "learn" end
+        end
+    else
+        local using = I.RecipesUsing(id)
+        if using and #using > 0 then kind, ids = "reagent", using end
+    end
+    craftCache[id] = kind and { kind, ids } or false
+    return kind, ids
+end
+
+local TAGS = {
+    known = "|cff8a8a8aKnown|r",
+    learn = "|cff4ade80Learnable|r",
+    nobody = "|cffffa040Unlearned|r",
+    reagent = "|cffd6c49eReagent|r",
+}
+
 --------------------------------------------------------------------------------
 -- List
 --------------------------------------------------------------------------------
@@ -148,6 +186,7 @@ local function List()
     for id, it in pairs(byId) do
         it.name = Name(id)
         it.cls, it.typ, it.sub = TypeOf(id)
+        it.craft = Craft(id, it.name)
         if state.type == "all" or state.type == it.cls then
             total = total + it.count
             if q == "" or it.name:lower():find(q, 1, true) then out[#out + 1] = it end
@@ -174,6 +213,9 @@ function PaintList(list)
             local c = q and q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
             if c then r.edge:SetColorTexture(c.r, c.g, c.b, 0.9) else r.edge:SetColorTexture(0, 0, 0, 0.8) end
             r.name:SetText("|cff" .. QualityHex(it.id) .. it.name .. "|r")
+            local tag = it.craft and TAGS[it.craft]
+            r.tag:SetText(tag or "")
+            r.name:SetWidth(tag and 166 or 226)
             r.count:SetText(tostring(it.count))
             if showTab then
                 r.where:SetText(#it.tabs == 1 and TabName(it.tabs[1]) or (#it.tabs .. " tabs"))
@@ -240,9 +282,31 @@ local function Summary()
     return table.concat(lines, "\n")
 end
 
+-- "Name (225), Name (180) +3", class colored when online, gray when not
+local function People(list, skill)
+    local names = {}
+    for i = 1, math.min(6, #list) do
+        local c = list[i]
+        local r, g, b = 0.55, 0.55, 0.55
+        if c.online then r, g, b = GH.ClassColor(c.name) end
+        names[i] = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, GH.Short(c.name))
+            .. ((skill and c.s and c.s > 0) and (" |cff8a8a8a(" .. c.s .. ")|r") or "")
+    end
+    local t = table.concat(names, ", ")
+    if #list > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#list - 6) end
+    return t
+end
+
+-- the guild-known recipe that makes this item (for "Request a craft"), nil when none
+local function CraftRecipe(id)
+    local rec = GH.Index and GH.Index.RecipesOfItem and GH.Index.RecipesOfItem(id)
+    return rec and rec[1]
+end
+
 local function PaintDetail()
     local d = panel.detail
     local id = state.sel
+    d.btn:Hide()
     if not GH.Bank.HasData() then
         d.body:Hide()
         d.none:SetText("Nobody has shared the guild bank yet.\n\nOpen the guild bank once (anyone running Guild Hall who can see a tab) and its contents show here for the whole guild.")
@@ -269,9 +333,12 @@ local function PaintDetail()
         if e.t.items and e.t.items[id] and (not oldest or (e.t.rev or 0) < oldest) then oldest = e.t.rev or 0 end
     end
     d.sub:SetText(("In the guild bank: |cffffffff%d|r  |cff8a8a8aas of|r %s"):format(GH.Bank.Count(id), oldest and AgeText(oldest) or ""))
+    local rid = CraftRecipe(id)
+    d.btn.rid = rid
+    d.btn:SetShown(rid ~= nil and GH.Guild() ~= nil)
     d.text:ClearAllPoints()
     d.text:SetPoint("TOPLEFT", d.icon, "BOTTOMLEFT", 0, -12)
-    d.text:SetPoint("BOTTOMRIGHT", -10, 10)
+    d.text:SetPoint("BOTTOMRIGHT", -10, d.btn:IsShown() and 42 or 10)
     local lines = { Head("By tab") }
     for _, e in ipairs(GH.Bank.Tabs()) do
         local c = e.t.items and e.t.items[id]
@@ -293,6 +360,38 @@ local function PaintDetail()
         end
         local t = table.concat(names, ", ")
         if #crafters > 8 then t = t .. (" |cff8a8a8a+%d|r"):format(#crafters - 8) end
+        lines[#lines + 1] = t
+    end
+    local kind, ids = Craft(id, Name(id))
+    if kind and kind ~= "reagent" then
+        -- recipe item: per recipe it teaches, who knows it and who has the profession but not it
+        for _, rid in ipairs(ids) do
+            local knows, learners, pid = GH.Index.Learners(rid)
+            lines[#lines + 1] = " "
+            lines[#lines + 1] = Head("Teaches: " .. GH.Index.RecipeName(rid) .. (pid and ("  |cff8a8a8a(" .. GH.ProfName(pid) .. ")|r") or ""))
+            if #knows > 0 then
+                lines[#lines + 1] = "|cff8a8a8aKnown by|r " .. People(knows)
+            end
+            if #learners > 0 then
+                lines[#lines + 1] = "|cff4ade80Could learn it|r " .. People(learners, true)
+            elseif #knows == 0 then
+                lines[#lines + 1] = pid and "|cffffa040Nobody in the guild has this profession yet.|r"
+                    or "|cff8a8a8aProfession not known yet (shows once someone shares that profession's full list).|r"
+            end
+        end
+    elseif kind == "reagent" then
+        local names, seen = {}, {}
+        for _, rid in ipairs(ids) do
+            local n = GH.Index.RecipeName(rid)
+            if not seen[n] then seen[n] = true; names[#names + 1] = n end
+        end
+        table.sort(names)
+        lines[#lines + 1] = " "
+        lines[#lines + 1] = Head(("Used in %d guild %s"):format(#names, #names == 1 and "recipe" or "recipes"))
+        local shown = {}
+        for i = 1, math.min(6, #names) do shown[i] = names[i] end
+        local t = "|cffd6c49e" .. table.concat(shown, ", ") .. "|r"
+        if #names > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#names - 6) end
         lines[#lines + 1] = t
     end
     lines[#lines + 1] = " "
@@ -468,6 +567,9 @@ function UI.Build(frame)
         r.name:SetPoint("LEFT", 28, 0)
         r.name:SetWidth(226)
         r.name:SetWordWrap(false)
+        r.tag = S.Text(r, 10, SOFT, "RIGHT")
+        r.tag:SetPoint("RIGHT", r, "LEFT", 254, 0)
+        r.tag:SetWidth(60)
         r.count = S.Text(r, 12, T.text, "RIGHT")
         r.count:SetPoint("LEFT", 262, 0)
         r.count:SetWidth(50)
@@ -534,6 +636,20 @@ function UI.Build(frame)
     d.text:SetJustifyV("TOP")
     d.text:SetWordWrap(true)
     if d.text.SetSpacing then d.text:SetSpacing(3) end
+    -- Request a craft: opens the Crafting tab on the recipe (amount + delivery live there)
+    d.btn = S.Button(d, 130, 22, "Request a craft")
+    d.btn:SetPoint("BOTTOMLEFT", 10, 10)
+    d.btn:Hide()
+    d.btn:SetScript("OnClick", function(s)
+        if s.rid and GH.Window and GH.Window.OpenRecipe then GH.Window.OpenRecipe(s.rid, Name(state.sel)) end
+    end)
+    d.btn:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Request a craft", 1, 1, 1)
+        GameTooltip:AddLine("Opens this item on the Crafting tab, where you pick how many and how you want it delivered.", 0.84, 0.77, 0.62, true)
+        GameTooltip:Show()
+    end)
+    d.btn:HookScript("OnLeave", function() GameTooltip:Hide() end)
     return panel
 end
 
@@ -541,6 +657,9 @@ local function Soon()
     if not panel or not panel:IsShown() or panel.timer then return end
     panel.timer = C_Timer.NewTimer(0.3, function() panel.timer = nil; Paint() end)
 end
+local function Fresh() wipe(craftCache); Soon() end
 GH.Listen("GBANK", Soon)
-GH.Listen("NAMES", Soon)
-GH.Listen("DATA", Soon)
+GH.Listen("NAMES", Fresh)
+GH.Listen("DATA", Fresh)
+GH.Listen("GUILD", Fresh)
+GH.Listen("INDEX", Fresh)
