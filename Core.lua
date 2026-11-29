@@ -797,6 +797,8 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Window then GH.Window.Open(nil, "options") end
     elseif msg == "gaps" then
         if GH.Window then GH.Window.Open(nil, "gaps") end
+    elseif msg == "bank" or msg == "gbank" then
+        if GH.Window then GH.Window.Open(nil, "bank") end
     elseif msg == "requests" then
         if GH.Window then GH.Window.Open(nil, "requests") end
     elseif msg == "prep" or msg == "raid" or msg == "raidprep" then
@@ -837,7 +839,7 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Comm then GH.Comm.Hello(true) end
         GH.Print("asked the guild for newer crafting data.")
     elseif msg == "help" then
-        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; requests, prep, calendar, roster, officer, alts, mats, shop, gaps, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
+        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; requests, bank, prep, calendar, roster, officer, alts, mats, shop, gaps, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
     elseif msg ~= "" then
         if GH.Window then GH.Window.Open(msg) end
     else

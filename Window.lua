@@ -672,7 +672,7 @@ local Paint, PaintDetail, SetTab, PaintOptions, BuildOptions, PaintVersions
 local function HintText()
     if state.tab == "requests" then return "Search requests..." end
     if state.tab == "gaps" then return "Search recipes nobody knows..." end
-    if state.tab == "options" or state.tab == "prep" or state.tab == "cal" or state.tab == "roster" then return "" end
+    if state.tab == "options" or state.tab == "prep" or state.tab == "cal" or state.tab == "roster" or state.tab == "bank" then return "" end
     return "Search all guild crafts..."
 end
 
@@ -718,6 +718,8 @@ local function Rebuild()
         if GH.CalPanel then GH.CalPanel.Paint() end
     elseif state.tab == "roster" then
         if GH.RosterPanel then GH.RosterPanel.Paint() end
+    elseif state.tab == "bank" then
+        if GH.BankPanel then GH.BankPanel.Paint() end
     elseif state.tab == "gaps" then
         if state.query ~= "" then
             for _, r in ipairs(I.Gaps(nil, state.query, nil, state.gapSrc)) do list[#list + 1] = r end
@@ -1162,7 +1164,7 @@ function PaintDetail()
     d.makeLabel:SetText(req and "Quantity" or "Make")
     d.mats:SetShown(req and req.by == GH.Me() and req.cr and req.cr ~= GH.Me() and GH.Requests.IsActive(req) and req.st ~= "open" and true or false)
     local reagents = c.r or {}
-    local missing = 0
+    local missing, bankCovers = 0, 0
     for i = 1, REAGENT_ROWS do
         local r = d.reagents[i]
         local rg = reagents[i]
@@ -1175,11 +1177,15 @@ function PaintDetail()
             r.itemID = rid
             r.text:SetText(GH.Prof.ItemName(rid) or ("Item " .. rid))
             r.text:SetTextColor(QualityColor(rid))
+            -- what the guild bank holds (shared by whoever opened it last)
+            local gb = GH.Bank and GH.Bank.Count(rid) or 0
+            local gbText = gb > 0 and ("|cff6fb7ffGB %d|r  "):format(gb) or ""
             if have >= need then
-                r.right:SetText(("|cff4fd66b%d|r / %d"):format(have, need))
+                r.right:SetText(gbText .. ("|cff4fd66b%d|r / %d"):format(have, need))
             else
-                r.right:SetText(("|cffff4040%d|r / %d"):format(have, need))
+                r.right:SetText(gbText .. ("|cffff4040%d|r / %d"):format(have, need))
                 missing = missing + 1
+                if have + gb >= need then bankCovers = bankCovers + 1 end
             end
         else
             r:Hide()
@@ -1202,7 +1208,8 @@ function PaintDetail()
         d.status:SetText("You have everything for this (bags + bank).")
         d.status:SetTextColor(T.green[1], T.green[2], T.green[3])
     else
-        d.status:SetText(("You are missing %d of %d reagents."):format(missing, #reagents))
+        local gbNote = bankCovers > 0 and (" The guild bank has enough of %d."):format(bankCovers) or ""
+        d.status:SetText(("You are missing %d of %d reagents."):format(missing, #reagents) .. gbNote)
         d.status:SetTextColor(T.danger[1], T.danger[2], T.danger[3])
     end
 
@@ -1285,6 +1292,7 @@ function SetTab(tab)
     if frame.prep then frame.prep:SetShown(tab == "prep") end
     if frame.cal then frame.cal:SetShown(tab == "cal") end
     if frame.roster then frame.roster:SetShown(tab == "roster") end
+    if frame.gbank then frame.gbank:SetShown(tab == "bank") end
     frame.srcBtn:SetShown(tab == "gaps")
     frame.lvlBtn:SetShown(tab == "craft")
     frame.reqBtn:SetShown(tab == "requests")
@@ -1292,7 +1300,7 @@ function SetTab(tab)
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
     elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10 end
     frame.search:SetTextInsets(6, inset, 0, 0)
-    if tab == "options" or tab == "prep" or tab == "cal" or tab == "roster" then frame.search:ClearFocus() end
+    if tab == "options" or tab == "prep" or tab == "cal" or tab == "roster" or tab == "bank" then frame.search:ClearFocus() end
     if frame.search:GetText() ~= "" then
         frame.search:SetText("")   -- rebuilds through OnTextChanged
     else
@@ -1922,8 +1930,11 @@ local function Build()
     local tPrep = S.Tab(header, "Raid Prep")
     tPrep:SetPoint("RIGHT", tRoster, "LEFT", 0, 0)
     tPrep:SetScript("OnClick", function() SetTab("prep") end)
+    local tBank = S.Tab(header, "Bank")
+    tBank:SetPoint("RIGHT", tPrep, "LEFT", 0, 0)
+    tBank:SetScript("OnClick", function() SetTab("bank") end)
     local tGaps = S.Tab(header, "Gaps")
-    tGaps:SetPoint("RIGHT", tPrep, "LEFT", 0, 0)
+    tGaps:SetPoint("RIGHT", tBank, "LEFT", 0, 0)
     tGaps:SetScript("OnClick", function() SetTab("gaps") end)
     local tReq = S.Tab(header, "Requests")
     tReq:SetPoint("RIGHT", tGaps, "LEFT", 0, 0)
@@ -1935,6 +1946,7 @@ local function Build()
     frame.tabs.prep = tPrep
     frame.tabs.cal = tCal
     frame.tabs.roster = tRoster
+    frame.tabs.bank = tBank
     -- a long guild name stops before the tabs
     frame.guild:SetPoint("RIGHT", tCraft, "LEFT", -8, 0)
     frame.guild:SetJustifyH("LEFT")
@@ -2329,6 +2341,7 @@ local function Build()
     if GH.PrepPanel then frame.prep = GH.PrepPanel.Build(frame) end
     if GH.CalPanel then frame.cal = GH.CalPanel.Build(frame) end
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end
+    if GH.BankPanel then frame.gbank = GH.BankPanel.Build(frame) end
 
     frame:SetScript("OnShow", function()
         frame.guild:SetText(GetGuildInfo("player") or "")

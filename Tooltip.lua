@@ -22,6 +22,22 @@ local function AddLine(tooltip, data)
     for _, line in ipairs(prep or {}) do
         tooltip:AddLine("|cffd9a421Raid prep:|r " .. line, 1, 1, 1, true)
     end
+    -- guild bank stock (shared by whoever opened the bank last)
+    local gb = GH.Bank and GH.Bank.Count(id) or 0
+    if gb > 0 then
+        -- say how old the read is once it is a day or more
+        local oldest
+        for _, e in ipairs(GH.Bank.Tabs()) do
+            if e.t.items and e.t.items[id] and (not oldest or (e.t.rev or 0) < oldest) then oldest = e.t.rev or 0 end
+        end
+        local d = oldest and (GetServerTime() - oldest) or 0
+        local age = ""
+        if d >= 86400 then
+            local days = math.floor(d / 86400)
+            age = (" |cff%s(%d %s ago)|r"):format(d >= 7 * 86400 and "ff5050" or "ffa040", days, days == 1 and "day" or "days")
+        end
+        tooltip:AddLine(("|cffd9a421Guild bank:|r %d"):format(gb) .. age, 1, 1, 1)
+    end
     local crafters = GH.Index.CraftersOfItem(id)
     if not crafters or #crafters == 0 then return end
     local names = {}

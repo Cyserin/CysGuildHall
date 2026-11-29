@@ -2,6 +2,14 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.3.0
+- **Guild bank stock**: new **Bank** tab (between Gaps and Raid Prep). Every item in the guild bank with its count and tab, the bank's gold, a Tab dropdown (All tabs or one), a Sort dropdown (Name / Count / Tab) and search. The detail side shows the gold and every tab (who read it and when); pick an item to see it per tab, how many you have, and the guild's crafters. Shift-click links the item.
+- Shared automatically: opening the guild bank reads the tabs you can see and sends them to the guild (new message K, hello "*=1"; older versions ignore it). Each tab keeps its own read, so a member who sees fewer tabs never wipes the others.
+- Crafting reagents show the guild bank count (**GB N**) beside yours; the status line adds "The guild bank has enough of N."
+- Item tooltips: "Guild bank: N" line (follows the tooltip switch); adds "(N days ago)" once the read is a day old.
+- How old the data is: a line under the Bank list ("Bank data updated 20 min ago by Name", plus the oldest tab when tabs differ by an hour or more, and "open the guild bank to refresh" after a day). Ages turn orange after a day and red after a week, also on the tab summary and the item detail ("as of ...").
+- `/guildhall bank`.
+
 ## 1.2.0
 - **Visual overhaul**: darker, crisper windows with a soft drop shadow, a black outer edge and a fine gold inner edge; title bars carry the Guild Hall seal and a gold hairline that fades at both ends.
 - **Tabs** are text tabs with a gold underline on the active one (Options sits apart after a divider). The Requests count shows in gold next to the name.

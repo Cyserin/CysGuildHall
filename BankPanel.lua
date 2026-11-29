@@ -1,0 +1,426 @@
+--------------------------------------------------------------------------------
+-- Cys's Guild Hall - Bank tab
+-- Left: everything in the guild bank (shared by whoever opened it last), one line per
+-- item with the count and the tab it sits in. Tab dropdown, Sort dropdown, search.
+-- Right: the bank's gold and its tabs (who read each one and when); pick an item to
+-- see it per tab and who in the guild can craft it.
+--------------------------------------------------------------------------------
+local GH = CysGuildHall
+local S = GH.Style
+local UI = {}
+GH.BankPanel = UI
+
+local SOFT = { 0.84, 0.77, 0.62, 1 }
+local ROWS, ROW_H, HEAD_H = 15, 22, 18
+
+local panel
+local state = { sel = nil, offset = 0, query = "", tab = 0, sort = "name", list = {} }
+
+local Paint, PaintList
+
+local function Ago(t)
+    if not t then return "" end
+    local d = GetServerTime() - t
+    if d < 3600 then return math.max(1, math.floor(d / 60)) .. " min ago" end
+    if d < 86400 then return math.floor(d / 3600) .. " h ago" end
+    local days = math.floor(d / 86400)
+    return days .. (days == 1 and " day ago" or " days ago")
+end
+
+-- age colored by how stale it is: normal under a day, orange 1-7 days, red after a week
+local function AgeHex(t)
+    local d = GetServerTime() - (t or 0)
+    if d >= 7 * 86400 then return "ff5050" end
+    if d >= 86400 then return "ffa040" end
+    return "d6c49e"
+end
+local function AgeText(t)
+    return "|cff" .. AgeHex(t) .. Ago(t) .. "|r"
+end
+
+-- oldest and newest read among the tabs in view (tab 0 = all), and who made the newest
+local function ViewAge()
+    local old, new, by
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        if state.tab == 0 or state.tab == e.tab then
+            local r = e.t.rev or 0
+            if not old or r < old.rev then old = { rev = r, tab = e.tab } end
+            if not new or r > new then new, by = r, e.t.by end
+        end
+    end
+    return old, new, by
+end
+
+local function Head(text)
+    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cfff0c24a" .. text .. "|r"
+end
+
+local function Name(id) return GH.Prof.ItemName(id) or ("Item " .. id) end
+
+local function QualityHex(id)
+    local q = C_Item.GetItemQualityByID(id) or (GH.db.quality and GH.db.quality[id])
+    local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    if c then return ("%02x%02x%02x"):format(math.floor(c.r * 255), math.floor(c.g * 255), math.floor(c.b * 255)) end
+    return "e0e0e0"
+end
+
+local function TabName(tab)
+    local gb = GH.Bank.Data()
+    local t = gb and gb.tabs and gb.tabs[tab]
+    return (t and t.n and t.n ~= "") and t.n or ("Tab " .. tab)
+end
+
+local function Money(c)
+    if GetCoinTextureString then return GetCoinTextureString(c or 0) end
+    return tostring(math.floor((c or 0) / 10000)) .. "g"
+end
+
+--------------------------------------------------------------------------------
+-- List
+--------------------------------------------------------------------------------
+local SORTS = {
+    name = function(a, b) return a.name < b.name end,
+    count = function(a, b)
+        if a.count ~= b.count then return a.count > b.count end
+        return a.name < b.name
+    end,
+    tab = function(a, b)
+        if a.first ~= b.first then return a.first < b.first end
+        return a.name < b.name
+    end,
+}
+
+local function List()
+    local byId, out, total = {}, {}, 0
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        if state.tab == 0 or state.tab == e.tab then
+            for id, c in pairs(e.t.items or {}) do
+                local it = byId[id]
+                if not it then
+                    it = { id = id, count = 0, tabs = {}, first = e.tab }
+                    byId[id] = it
+                end
+                it.count = it.count + c
+                it.tabs[#it.tabs + 1] = e.tab
+            end
+        end
+    end
+    local q = state.query:lower()
+    for id, it in pairs(byId) do
+        it.name = Name(id)
+        total = total + it.count
+        if q == "" or it.name:lower():find(q, 1, true) then out[#out + 1] = it end
+    end
+    table.sort(out, SORTS[state.sort] or SORTS.name)
+    return out, total
+end
+
+function PaintList(list)
+    if not panel then return end
+    local max = math.max(0, #list - ROWS)
+    state.offset = math.min(state.offset, max)
+    for i = 1, ROWS do
+        local r = panel.rows[i]
+        local it = list[state.offset + i]
+        r.data = it
+        if it then
+            r:Show()
+            r.icon:SetTexture(C_Item.GetItemIconByID(it.id) or 134400)
+            r.name:SetText("|cff" .. QualityHex(it.id) .. it.name .. "|r")
+            r.count:SetText(tostring(it.count))
+            r.where:SetText(#it.tabs == 1 and TabName(it.tabs[1]) or (#it.tabs .. " tabs"))
+            r.sel:SetShown(state.sel == it.id)
+        else
+            r:Hide()
+        end
+    end
+    panel.sb:Update(state.offset, max, ROWS, #list)
+end
+
+--------------------------------------------------------------------------------
+-- Detail
+--------------------------------------------------------------------------------
+local function Summary()
+    local gb = GH.Bank.Data()
+    local lines = { Head("Guild bank") }
+    if gb and gb.money then
+        lines[#lines + 1] = "Gold: " .. Money(gb.money.c)
+            .. ("  |cff8a8a8a(%s%s)|r"):format(Ago(gb.money.rev), gb.money.by and (", " .. GH.Short(gb.money.by)) or "")
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = Head("Tabs")
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        local n, stacks = 0, 0
+        for _, c in pairs(e.t.items or {}) do n = n + 1; stacks = stacks + c end
+        local icon = e.t.i and ("|T" .. tostring(e.t.i) .. ":14:14|t ") or ""
+        lines[#lines + 1] = ("%s|cffffffff%s|r  |cffd6c49e%d items|r"):format(icon, TabName(e.tab), n)
+        lines[#lines + 1] = ("      |cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or "")
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cff8a8a8aUpdated whenever someone running Guild Hall opens the guild bank. Tabs they can't see keep the last read.|r"
+    return table.concat(lines, "\n")
+end
+
+local function PaintDetail()
+    local d = panel.detail
+    local id = state.sel
+    if not GH.Bank.HasData() then
+        d.body:Hide()
+        d.none:SetText("Nobody has shared the guild bank yet.\n\nOpen the guild bank once (anyone running Guild Hall who can see a tab) and its contents show here for the whole guild.")
+        d.none:Show()
+        return
+    end
+    d.none:Hide()
+    d.body:Show()
+    if not id then
+        d.icon:Hide()
+        d.name:SetText("")
+        d.sub:SetText("")
+        d.text:ClearAllPoints()
+        d.text:SetPoint("TOPLEFT", 10, -10)
+        d.text:SetPoint("BOTTOMRIGHT", -10, 10)
+        d.text:SetText(Summary())
+        return
+    end
+    d.icon:Show()
+    d.icon:SetTexture(C_Item.GetItemIconByID(id) or 134400)
+    d.name:SetText("|cff" .. QualityHex(id) .. Name(id) .. "|r")
+    local oldest
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        if e.t.items and e.t.items[id] and (not oldest or (e.t.rev or 0) < oldest) then oldest = e.t.rev or 0 end
+    end
+    d.sub:SetText(("In the guild bank: |cffffffff%d|r  |cff8a8a8aas of|r %s"):format(GH.Bank.Count(id), oldest and AgeText(oldest) or ""))
+    d.text:ClearAllPoints()
+    d.text:SetPoint("TOPLEFT", d.icon, "BOTTOMLEFT", 0, -12)
+    d.text:SetPoint("BOTTOMRIGHT", -10, 10)
+    local lines = { Head("By tab") }
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        local c = e.t.items and e.t.items[id]
+        if c then lines[#lines + 1] = ("%s  |cffffffff%d|r  |cff8a8a8a(read|r %s|cff8a8a8a)|r"):format(TabName(e.tab), c, AgeText(e.t.rev)) end
+    end
+    local mine = C_Item.GetItemCount(id, true) or 0
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = ("|cffd6c49eYou have %d (bags + bank).|r"):format(mine)
+    local crafters = GH.Index and GH.Index.CraftersOfItem and GH.Index.CraftersOfItem(id)
+    if crafters and #crafters > 0 then
+        lines[#lines + 1] = " "
+        lines[#lines + 1] = Head("Guild crafters")
+        local names = {}
+        for i = 1, math.min(8, #crafters) do
+            local c = crafters[i]
+            local r, g, b = 0.55, 0.55, 0.55
+            if c.online then r, g, b = GH.ClassColor(c.name) end
+            names[i] = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, GH.Short(c.name))
+        end
+        local t = table.concat(names, ", ")
+        if #crafters > 8 then t = t .. (" |cff8a8a8a+%d|r"):format(#crafters - 8) end
+        lines[#lines + 1] = t
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cff8a8a8aShift-click a line to link the item in chat. Click it again to go back to the bank summary.|r"
+    d.text:SetText(table.concat(lines, "\n"))
+end
+
+function Paint()
+    if not panel or not panel:IsShown() then return end
+    if panel.tabDD.Refresh then panel.tabDD:Refresh() end
+    local list, total = List()
+    state.list = list
+    PaintList(list)
+    local kinds = #list
+    if not GH.Bank.HasData() then
+        panel.empty:SetText("No guild bank data yet.")
+        panel.empty:Show()
+        panel.count:SetText("")
+    else
+        panel.empty:SetShown(kinds == 0)
+        panel.empty:SetText(state.query ~= "" and "Nothing in the bank matches." or "This tab is empty.")
+        panel.count:SetText(("%d different items, %d in all"):format(kinds, total))
+    end
+    local gb = GH.Bank.Data()
+    panel.gold:SetText(gb and gb.money and Money(gb.money.c) or "")
+    local old, new, by = ViewAge()
+    if not old then
+        panel.age:SetText("")
+    else
+        local text = "Bank data updated " .. AgeText(new) .. (by and (" by |cffffffff" .. GH.Short(by) .. "|r") or "")
+        if new - old.rev >= 3600 then
+            text = text .. ("  |cff8a8a8a(oldest: %s,|r %s|cff8a8a8a)|r"):format(TabName(old.tab), AgeText(old.rev))
+        end
+        if GetServerTime() - old.rev >= 86400 then
+            text = text .. "  |cff8a8a8a- open the guild bank to refresh|r"
+        end
+        panel.age:SetText(text)
+    end
+    PaintDetail()
+end
+UI.Paint = function() Paint() end
+
+--------------------------------------------------------------------------------
+-- Build
+--------------------------------------------------------------------------------
+function UI.Build(frame)
+    local T = S.T()
+    panel = CreateFrame("Frame", nil, frame)
+    panel:SetPoint("TOPLEFT", 2, -31)
+    panel:SetPoint("BOTTOMRIGHT", -2, 2)
+    panel:SetFrameLevel(frame:GetFrameLevel() + 30)
+    panel:EnableMouse(true)
+    S.Tex(panel, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
+    panel:Hide()
+    panel:SetScript("OnShow", function() Paint() end)
+
+    -- filter row
+    local search = S.EditBox(panel, 170, 22)
+    search:SetPoint("TOPLEFT", 10, -10)
+    search:SetSearch()
+    search.hint:SetText("Search the bank...")
+    search:SetScript("OnTextChanged", function(e)
+        e.hint:SetShown(e:GetText() == "")
+        state.query = e:GetText() or ""
+        state.offset = 0
+        Paint()
+    end)
+    search:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+    panel.search = search
+    local tabDD = S.Dropdown(panel, 140, 22, function()
+        local items = { { 0, "All tabs" } }
+        for _, e in ipairs(GH.Bank.Tabs()) do items[#items + 1] = { e.tab, TabName(e.tab) } end
+        return items
+    end, function() return state.tab end, function(v) state.tab = v; state.offset = 0; Paint() end)
+    tabDD:SetPoint("LEFT", search, "RIGHT", 8, 0)
+    panel.tabDD = tabDD
+    local sortDD = S.Dropdown(panel, 100, 22, function()
+        return { { "name", "Name" }, { "count", "Count" }, { "tab", "Tab" } }
+    end, function() return state.sort end, function(v) state.sort = v; state.offset = 0; Paint() end)
+    sortDD:SetPoint("LEFT", tabDD, "RIGHT", 8, 0)
+    sortDD:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Sort by", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    sortDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- item list
+    local box = S.Panel(panel, T.field)
+    box:SetPoint("TOPLEFT", 10, -40)
+    box:SetSize(480, HEAD_H + ROWS * ROW_H + 4)
+    box:EnableMouseWheel(true)
+    box:SetScript("OnMouseWheel", function(_, delta)
+        state.offset = math.max(0, state.offset - delta * 3)
+        PaintList(state.list)
+    end)
+    panel.sb = S.ScrollBar(box, function(off)
+        state.offset = off
+        PaintList(state.list)
+    end)
+    panel.sb:SetPoint("TOPRIGHT", -3, -3 - HEAD_H)
+    panel.sb:SetPoint("BOTTOMRIGHT", -3, 3)
+    local sep = box:CreateTexture(nil, "ARTWORK")
+    sep:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.25)
+    sep:SetHeight(1)
+    sep:SetPoint("TOPLEFT", 2, -HEAD_H - 1)
+    sep:SetPoint("TOPRIGHT", -2, -HEAD_H - 1)
+    for _, hd in ipairs({ { "Item", 30, 230, "LEFT" }, { "Count", 264, 50, "RIGHT" }, { "Tab", 330, 120, "LEFT" } }) do
+        local h = S.Text(box, 10, SOFT, hd[4])
+        h:SetPoint("TOPLEFT", hd[2], -4)
+        h:SetWidth(hd[3])
+        h:SetText(hd[1]:upper())
+    end
+    panel.rows = {}
+    for i = 1, ROWS do
+        local r = CreateFrame("Button", nil, box)
+        r:SetHeight(ROW_H)
+        r:SetPoint("TOPLEFT", 2, -2 - HEAD_H - (i - 1) * ROW_H)
+        r:SetPoint("TOPRIGHT", -14, -2 - HEAD_H - (i - 1) * ROW_H)
+        if i % 2 == 0 then S.Tex(r, "BACKGROUND", { 1, 1, 1, 0.022 }, -1):SetAllPoints() end
+        r.hl = S.Tex(r, "BACKGROUND", T.cardHover)
+        r.hl:SetAllPoints()
+        r.hl:Hide()
+        r.sel = S.Selection(r)
+        r.sel:SetAllPoints()
+        r.sel:Hide()
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(17, 17)
+        r.icon:SetPoint("LEFT", 6, 0)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.name = S.Text(r, 12, T.text)
+        r.name:SetPoint("LEFT", 28, 0)
+        r.name:SetWidth(226)
+        r.name:SetWordWrap(false)
+        r.count = S.Text(r, 12, T.text, "RIGHT")
+        r.count:SetPoint("LEFT", 262, 0)
+        r.count:SetWidth(50)
+        r.where = S.Text(r, 11, SOFT)
+        r.where:SetPoint("LEFT", 328, 0)
+        r.where:SetPoint("RIGHT", -6, 0)
+        r.where:SetWordWrap(false)
+        r:SetScript("OnClick", function(s)
+            local it = s.data
+            if not it then return end
+            if IsModifiedClick("CHATLINK") then
+                local _, link = C_Item.GetItemInfo(it.id)
+                if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
+                return
+            end
+            state.sel = (state.sel ~= it.id) and it.id or nil
+            Paint()
+        end)
+        r:SetScript("OnEnter", function(s)
+            s.hl:Show()
+            if not s.data then return end
+            GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+            GameTooltip:SetItemByID(s.data.id)
+            GameTooltip:Show()
+        end)
+        r:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
+        panel.rows[i] = r
+    end
+    panel.empty = S.Text(box, 11, SOFT, "CENTER")
+    panel.empty:SetPoint("CENTER")
+    panel.count = S.Text(panel, 11, SOFT)
+    panel.count:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
+    panel.gold = S.Text(panel, 11, T.text, "RIGHT")
+    panel.gold:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", -2, -6)
+    panel.age = S.Text(panel, 11, SOFT)
+    panel.age:SetPoint("TOPLEFT", panel.count, "BOTTOMLEFT", 0, -5)
+    panel.age:SetWidth(480)
+    panel.age:SetWordWrap(false)
+    panel.age:SetJustifyH("LEFT")
+
+    -- detail
+    local d = S.Panel(panel, T.field)
+    d:SetPoint("TOPLEFT", 500, -10)
+    d:SetPoint("BOTTOMRIGHT", -10, 10)
+    panel.detail = d
+    if S.Watermark then S.Watermark(d, 140) end
+    d.none = S.Text(d, 11, SOFT, "CENTER")
+    d.none:SetPoint("CENTER")
+    d.none:SetWidth(220)
+    local body = CreateFrame("Frame", nil, d)
+    body:SetAllPoints()
+    d.body = body
+    d.icon = body:CreateTexture(nil, "ARTWORK")
+    d.icon:SetSize(32, 32)
+    d.icon:SetPoint("TOPLEFT", 10, -10)
+    d.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    d.name = S.Text(body, 14, T.text)
+    d.name:SetPoint("TOPLEFT", d.icon, "TOPRIGHT", 8, -1)
+    d.name:SetPoint("RIGHT", body, "RIGHT", -10, 0)
+    d.name:SetWordWrap(false)
+    d.sub = S.Text(body, 11, SOFT)
+    d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -4)
+    d.text = S.Text(body, 11, T.text)
+    d.text:SetJustifyV("TOP")
+    d.text:SetWordWrap(true)
+    if d.text.SetSpacing then d.text:SetSpacing(3) end
+    return panel
+end
+
+local function Soon()
+    if not panel or not panel:IsShown() or panel.timer then return end
+    panel.timer = C_Timer.NewTimer(0.3, function() panel.timer = nil; Paint() end)
+end
+GH.Listen("GBANK", Soon)
+GH.Listen("NAMES", Soon)
+GH.Listen("DATA", Soon)

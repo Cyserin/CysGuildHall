@@ -11,6 +11,7 @@
 --   T / C     raid prep targets and members' claims on them (0.3.16+, see Prep.lua)
 --   B  several craft requests in one message (1.1.0+, only to members whose hello has "&=1")
 --   A  a player's main + alts (1.1.0+, only to members whose hello has "!=1")
+--   K  one guild bank tab's stock, or the bank's gold (1.3.0+, hello "*=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
 -- Sends are throttled and wait while you are in combat.
@@ -199,6 +200,8 @@ function C.Hello(force)
     end
     -- raid prep targets + claims ("$=1" marks that we understand them)
     if GH.Prep then GH.Prep.HelloItems(items) end
+    -- guild bank stock ("*=1" marks that we understand it)
+    if GH.Bank then GH.Bank.HelloItems(items) end
     table.sort(items)
     local msgs, cur = {}, {}
     local len = 0
@@ -326,6 +329,8 @@ local function Answer(sender, theirs)
     end
     -- raid prep targets + claims, only to members who understand them
     if GH.Prep then GH.Prep.Answer(theirs) end
+    -- guild bank stock, only to members who understand it
+    if GH.Bank then GH.Bank.Answer(theirs) end
     -- my reagent counts for requests I claimed (after the requests themselves)
     if GH.Mats then C_Timer.After(5 + math.random() * 3, GH.Mats.Resend) end
 end
@@ -762,7 +767,7 @@ local function OnHello(text, sender, senderRealm)
     end
     for nm, rev36 in body:gmatch("([^,=]+)=(%w+)") do
         local first = nm:sub(1, 1)
-        local key = (first == "#" or first == "@" or first == "$" or first == "%" or first == "&" or first == "!") and nm or InName(nm, senderRealm)
+        local key = (first == "#" or first == "@" or first == "$" or first == "%" or first == "&" or first == "!" or first == "*") and nm or InName(nm, senderRealm)
         h.list[key] = GH.From36(rev36) or 0
     end
     if last == "1" then
@@ -789,6 +794,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         OnLink(text, sender, senderRealm)
     elseif kind == "L" then
         OnList(text)
+    elseif kind == "K" then
+        if GH.Bank then GH.Bank.Receive(text) end
     elseif kind == "W" then
         OnAsk(text)
     elseif kind == "X" then
