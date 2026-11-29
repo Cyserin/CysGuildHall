@@ -597,6 +597,55 @@ function I.Professions()
     return out
 end
 
+-- Crafters tab: every profession with its characters, best skill first.
+-- { kind = "crprof", pid, name, count } then { kind = "crafter", name, s, m, pid, online, chars?, altOf? }
+-- pidF = one profession only; q = matches the player or the profession name
+function I.CrafterList(pidF, q)
+    local g = GH.Guild()
+    if not g then return {} end
+    q = q and q:lower() or ""
+    local per = {}
+    for name, m in pairs(g.members) do
+        for pid, p in pairs(m.profs or {}) do
+            if not pidF or pid == pidF then
+                local pname = GH.ProfName(pid)
+                if q == "" or GH.Short(name):lower():find(q, 1, true) or pname:lower():find(q, 1, true) then
+                    local l = per[pid]
+                    if not l then l = {}; per[pid] = l end
+                    l[#l + 1] = { name = name, s = p.s or 0, m = p.m or 0, pid = pid, online = GH.IsOnline(name) or false }
+                end
+            end
+        end
+    end
+    local pids = {}
+    for pid in pairs(per) do pids[#pids + 1] = pid end
+    table.sort(pids, function(a, b) return GH.ProfName(a) < GH.ProfName(b) end)
+    local out = {}
+    for _, pid in ipairs(pids) do
+        local l = GroupAlts(per[pid])
+        table.sort(l, function(a, b)
+            if a.s ~= b.s then return a.s > b.s end
+            if a.online ~= b.online then return a.online end
+            return a.name < b.name
+        end)
+        out[#out + 1] = { kind = "crprof", pid = pid, name = GH.ProfName(pid), count = #l }
+        for _, c in ipairs(l) do c.kind = "crafter"; out[#out + 1] = c end
+    end
+    return out
+end
+
+-- professions anyone in the guild has (for the Crafters dropdown)
+function I.CrafterProfs()
+    local g = GH.Guild()
+    local seen, out = {}, {}
+    for _, m in pairs(g and g.members or {}) do
+        for pid in pairs(m.profs or {}) do
+            if not seen[pid] then seen[pid] = true; out[#out + 1] = pid end
+        end
+    end
+    table.sort(out, function(a, b) return GH.ProfName(a) < GH.ProfName(b) end)
+    return out, seen
+end
 
 -- Item types across the guild: { kind = "cat", key, group, name, count } sorted by group then name
 function I.Categories(pid)
@@ -687,7 +736,9 @@ local function CrafterTip(row)
     if c.chars or c.altOf then
         GameTooltip:AddLine("Alts come from each player's own main + alts pick (Options tab), else a note naming the main.", 0.84, 0.77, 0.62, true)
     end
-    if wt then
+    if row.listRow then
+        GameTooltip:AddLine("Click to see all their professions.", 0.94, 0.76, 0.29)
+    elseif wt then
         GameTooltip:AddLine((#(c.chars or {}) > 1 and "Click to whisper " .. GH.Short(wt) or "Click to whisper") .. ".", 0.94, 0.76, 0.29)
     end
     GameTooltip:Show()
@@ -769,11 +820,12 @@ local STATE_SHORT = { open = "open", claimed = "claimed", ready = "mats ready", 
 --------------------------------------------------------------------------------
 -- List (left)
 --------------------------------------------------------------------------------
-local Paint, PaintDetail, SetTab, PaintOptions, BuildOptions, PaintVersions
+local Paint, PaintDetail, SetTab, PaintOptions, BuildOptions, PaintVersions, PaintCrafter, SetFilter
 
 local function HintText()
     if state.tab == "requests" then return "Search requests..." end
     if state.tab == "gaps" then return "Search recipes nobody knows..." end
+    if state.tab == "crafters" then return "Search crafters or professions..." end
     if state.tab == "options" or state.tab == "prep" or state.tab == "cal" or state.tab == "roster" or state.tab == "bank" then return "" end
     return "Search all guild crafts..."
 end
@@ -887,6 +939,13 @@ local function Rebuild()
                 list[#list + 1] = { kind = "req", id = r.id, rc = r.rc, name = name, r = r }
             end
         end
+    elseif state.tab == "crafters" then
+        local pf = GH.db.settings.crProf
+        if pf then
+            local _, has = I.CrafterProfs()
+            if not has[pf] then pf = nil; GH.db.settings.crProf = nil end
+        end
+        list = I.CrafterList(pf, state.query)
     elseif state.query ~= "" then
         -- typing always searches the whole guild (the profession / type you were in comes back when cleared)
         for _, r in ipairs(I.Search(state.query)) do list[#list + 1] = r end
@@ -926,7 +985,7 @@ local function SetQuery(text)
     Rebuild()
 end
 
-local function SetFilter(prof, cat)
+function SetFilter(prof, cat)
     state.prof, state.cat, state.offset = prof, cat, 0
     frame.search.hint:SetText(HintText())
     Rebuild()
@@ -956,6 +1015,9 @@ local function ClickRow(row)
         Paint()
     elseif d.kind == "req" then
         state.selected, state.req, state.make = d.rc, d.id, d.r.n
+        Paint()
+    elseif d.kind == "crafter" then
+        state.crafter = d.name
         Paint()
     end
 end
@@ -987,9 +1049,24 @@ function Paint()
             row.text:SetPoint("LEFT", 8, 0)
             S.SetFont(row.text, 12)
             local selected = (d.kind == "recipe" and d.id == state.selected and not state.req) or (d.kind == "req" and d.id == state.req)
+                or (d.kind == "crafter" and d.name == state.crafter)
             row.sel:SetShown(selected)
-            row:EnableMouse(d.kind ~= "header" and d.kind ~= "group" and d.kind ~= "gapnone" and d.kind ~= "gapwait")
-            if d.kind == "header" then
+            row:EnableMouse(d.kind ~= "header" and d.kind ~= "group" and d.kind ~= "gapnone" and d.kind ~= "gapwait" and d.kind ~= "crprof")
+            if d.kind == "crprof" then
+                S.SetFont(row.text, 11)
+                row.text:SetText(d.name:upper())
+                row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
+                row.right:SetText(("%d %s"):format(d.count, d.count == 1 and "crafter" or "crafters"))
+            elseif d.kind == "crafter" then
+                row.text:SetPoint("LEFT", 14, 0)
+                local extra = AltSuffix(d)
+                if d.chars and not d.altOf then extra = ("  |cff8a8a8a+%d alt%s|r"):format(#d.chars - 1, #d.chars > 2 and "s" or "") end
+                row.text:SetText(ColorName(d.name) .. extra)
+                local full = d.m > 0 and d.s >= d.m
+                local skill = (full and "|cff4fd66b" or "|cfff5cb55") .. d.s .. "|r"
+                if d.m > 0 then skill = skill .. ("|cff8a8a8a / %d|r"):format(d.m) end
+                row.right:SetText(skill)
+            elseif d.kind == "header" then
                 S.SetFont(row.text, 11)
                 row.text:SetText(d.name:upper())
                 row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
@@ -1082,6 +1159,8 @@ function Paint()
         frame.empty:SetText("Someone in the guild knows every " .. GH.ProfName(state.gapProf) .. " recipe.")
     elseif state.tab == "gaps" then
         frame.empty:SetText("")
+    elseif n == 0 and state.tab == "crafters" and (state.query ~= "" or GH.db.settings.crProf) then
+        frame.empty:SetText("No crafters match.")
     elseif n == 0 and state.tab == "requests" then
         frame.empty:SetText((state.query ~= "" and "No requests match.") or ((GH.db.settings.reqFilter or "all") ~= "all" and "No requests here.\n\nThe dropdown next to the search box shows the rest.") or "No craft requests yet.\n\nPick an item on the Crafting tab and press Request." or "No requests match.")
     elseif n == 0 and state.query == "" then
@@ -1137,6 +1216,19 @@ function PaintDetail()
     local req = state.req and GH.Requests.Get(state.req)
     if req and req.st == "cancelled" then req, state.req = nil, nil end
     if state.tab == "requests" and not req then id = nil end
+    if frame.crDetail then frame.crDetail:Hide() end
+    if state.tab == "crafters" then
+        d.box:Hide()
+        if state.crafter and PaintCrafter() then
+            d.hint:Hide()
+            d.watermark:SetAlpha(0.02)
+            return
+        end
+        d.hint:SetText("Pick a crafter to see all their professions,\nskill levels and how many recipes they know.\n\nSkill levels come from guildmates running\nCys's Guild Hall, read when they open a profession.")
+        d.hint:Show()
+        d.watermark:SetAlpha(0.065)
+        return
+    end
     if not id then
         d.box:Hide()
         local hint = "Search for an item, or pick a profession\nor item type, to see who can make it."
@@ -1398,9 +1490,12 @@ function SetTab(tab)
     frame.srcBtn:SetShown(tab == "gaps")
     frame.lvlBtn:SetShown(tab == "craft")
     frame.reqBtn:SetShown(tab == "requests")
+    frame.crBtn:SetShown(tab == "crafters")
+    if tab ~= "crafters" and frame.crDetail then frame.crDetail:Hide() end
     local inset = 6
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
-    elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10 end
+    elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10
+    elseif tab == "crafters" then inset = frame.crBtn:GetWidth() + 10 end
     frame.search:SetTextInsets(6, inset, 0, 0)
     if tab == "options" or tab == "prep" or tab == "cal" or tab == "roster" or tab == "bank" then frame.search:ClearFocus() end
     if frame.search:GetText() ~= "" then
@@ -1942,6 +2037,137 @@ function W.SetScale(v, live)
     end
 end
 
+--------------------------------------------------------------------------------
+-- Crafters tab: detail for one player (every character of theirs, every profession)
+--------------------------------------------------------------------------------
+local CR_LINES = 14
+
+local function BuildCrafter()
+    local T = S.T()
+    local p = CreateFrame("Frame", nil, frame.detail.panel)
+    p:SetAllPoints()
+    p:Hide()
+    frame.crDetail = p
+    p.name = S.Text(p, 14, T.text)
+    p.name:SetPoint("TOPLEFT", 14, -14)
+    p.name:SetWordWrap(false)
+    p.sub = S.Text(p, 11, SOFT)
+    p.sub:SetPoint("TOPLEFT", p.name, "BOTTOMLEFT", 0, -4)
+    p.sub:SetPoint("RIGHT", p, "RIGHT", -12, 0)
+    p.sub:SetWordWrap(false)
+    p.whisper = S.Button(p, 70, 18, "Whisper")
+    p.whisper:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -14)
+    p.whisper:SetScript("OnClick", function(b) if b.target then Whisper(b.target) end end)
+    p.name:SetPoint("RIGHT", p.whisper, "LEFT", -8, 0)
+    p.lines = {}
+    for i = 1, CR_LINES do
+        local l = CreateFrame("Button", nil, p)
+        l:SetHeight(20)
+        l:SetPoint("TOPLEFT", 12, -58 - (i - 1) * 20)
+        l:SetPoint("RIGHT", p, "RIGHT", -12, 0)
+        l.hl = S.Tex(l, "BACKGROUND", T.cardHover)
+        l.hl:SetAllPoints()
+        l.hl:Hide()
+        l.text = S.Text(l, 12, T.text)
+        l.text:SetPoint("LEFT", 4, 0)
+        l.right = S.Text(l, 11, SOFT, "RIGHT")
+        l.right:SetPoint("RIGHT", -4, 0)
+        l:SetScript("OnEnter", function(b)
+            if not b.pid then return end
+            b.hl:Show()
+            GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+            GameTooltip:SetText(GH.ProfName(b.pid), 1, 1, 1)
+            GameTooltip:AddLine("Click to browse the guild's " .. GH.ProfName(b.pid) .. " crafts on the Crafting tab.", SOFT[1], SOFT[2], SOFT[3], true)
+            GameTooltip:Show()
+        end)
+        l:SetScript("OnLeave", function(b) b.hl:Hide(); GameTooltip:Hide() end)
+        l:SetScript("OnClick", function(b)
+            if not b.pid then return end
+            local pid = b.pid
+            SetTab("craft")
+            I.Build()
+            SetFilter(profs[pid] and pid or nil, nil)
+        end)
+        p.lines[i] = l
+    end
+    p.foot = S.Text(p, 10, T.dim)
+    p.foot:SetPoint("BOTTOMLEFT", 14, 12)
+    p.foot:SetPoint("RIGHT", p, "RIGHT", -12, 0)
+    p.foot:SetJustifyH("LEFT")
+end
+
+-- returns false when that character is gone from the guild data
+function PaintCrafter()
+    local p = frame.crDetail
+    local g = GH.Guild()
+    local sel = state.crafter
+    if not (p and g and sel and g.members[sel]) then return false end
+    local T = S.T()
+    -- the player's characters with professions: main first, then alts by name
+    local group = GH.db.settings.altGroup and next(GH.altMain)
+    local key = GH.MainOf(sel) or GH.RosterName(sel)
+    local chars = {}
+    for name, m in pairs(g.members) do
+        if m.profs and next(m.profs) then
+            local k = GH.MainOf(name) or GH.RosterName(name)
+            if name == sel or (group and k == key) then chars[#chars + 1] = name end
+        end
+    end
+    table.sort(chars, function(a, b)
+        local am, bm = GH.RosterName(a) == key, GH.RosterName(b) == key
+        if am ~= bm then return am end
+        return a < b
+    end)
+    local headName = (group and #chars > 1) and key or sel
+    p.name:SetText(ColorName(headName))
+    local wt
+    for _, n in ipairs(chars) do if GH.IsOnline(n) then wt = n; break end end
+    p.whisper.target = wt
+    p.whisper:SetShown(wt and true or false)
+    local sub = SeenText(chars[1] or sel)
+    if #chars > 1 then sub = ("%d characters with professions"):format(#chars) .. (wt and ("  -  |cff4fd66b" .. GH.Short(wt) .. " online|r") or "")
+    elseif GH.MainOf(sel) and GH.RosterName(sel) ~= key then sub = sub .. "  |cffd6c49ealt of " .. GH.Short(key) .. "|r" end
+    p.sub:SetText(sub)
+    local i = 0
+    local function Line(text, right, pid, r, gg, b)
+        i = i + 1
+        local l = p.lines[i]
+        if not l then return end
+        l:Show()
+        l.pid = pid
+        l:EnableMouse(pid and true or false)
+        l.text:ClearAllPoints()
+        l.text:SetPoint("LEFT", pid and 14 or 4, 0)
+        l.text:SetPoint("RIGHT", l.right, "LEFT", -6, 0)
+        l.text:SetText(text)
+        l.text:SetTextColor(r, gg, b)
+        l.right:SetText(right or "")
+    end
+    for _, n in ipairs(chars) do
+        if #chars > 1 then
+            local tag = GH.RosterName(n) == key and "main" or "alt"
+            Line(ColorName(n) .. "  |cffd6c49e" .. tag .. "|r", GH.IsOnline(n) and "|cff4fd66bonline|r" or "", nil, 1, 1, 1)
+        end
+        local list = {}
+        for pid, pr in pairs(g.members[n].profs) do list[#list + 1] = { pid = pid, s = pr.s or 0, m = pr.m or 0, r = #(pr.r or {}) } end
+        table.sort(list, function(a, b)
+            if a.s ~= b.s then return a.s > b.s end
+            return GH.ProfName(a.pid) < GH.ProfName(b.pid)
+        end)
+        for _, e in ipairs(list) do
+            local full = e.m > 0 and e.s >= e.m
+            local skill = (full and "|cff4fd66b" or "|cfff5cb55") .. e.s .. "|r" .. (e.m > 0 and ("|cff8a8a8a / " .. e.m .. "|r") or "")
+            local rec = e.r > 0 and ("|cff8a8a8a%d recipe%s|r   "):format(e.r, e.r == 1 and "" or "s") or ""
+            Line(GH.ProfName(e.pid), rec .. skill, e.pid, T.accent[1], T.accent[2], T.accent[3])
+        end
+    end
+    for j = i + 1, CR_LINES do p.lines[j]:Hide(); p.lines[j].pid = nil end
+    p.foot:SetText(i > CR_LINES and ("+%d more not shown.  "):format(i - CR_LINES) or "")
+    p.foot:SetText(p.foot:GetText() .. "Click a profession to browse its crafts. Skill is from their last profession window read.")
+    p:Show()
+    return true
+end
+
 local function Build()
     local T = S.T()
     frame = CreateFrame("Frame", "CysGuildHallFrame", UIParent)
@@ -2041,10 +2267,14 @@ local function Build()
     local tReq = S.Tab(header, "Requests")
     tReq:SetPoint("RIGHT", tGaps, "LEFT", 0, 0)
     tReq:SetScript("OnClick", function() SetTab("requests") end)
+    local tCrafters = S.Tab(header, "Crafters")
+    tCrafters:SetPoint("RIGHT", tReq, "LEFT", 0, 0)
+    tCrafters:SetScript("OnClick", function() SetTab("crafters") end)
     local tCraft = S.Tab(header, "Crafting")
-    tCraft:SetPoint("RIGHT", tReq, "LEFT", 0, 0)
+    tCraft:SetPoint("RIGHT", tCrafters, "LEFT", 0, 0)
     tCraft:SetScript("OnClick", function() SetTab("craft") end)
     frame.tabs.craft, frame.tabs.requests, frame.tabs.gaps, frame.tabs.options = tCraft, tReq, tGaps, tOpt
+    frame.tabs.crafters = tCrafters
     frame.tabs.prep = tPrep
     frame.tabs.cal = tCal
     frame.tabs.roster = tRoster
@@ -2130,6 +2360,27 @@ local function Build()
     reqBtn:Hide()
     frame.reqBtn = reqBtn
 
+    -- Crafters: one profession or all
+    local crBtn = S.Dropdown(search, 110, 18, function()
+        local list = { { "all", "All professions" } }
+        for _, pid in ipairs(I.CrafterProfs()) do list[#list + 1] = { pid, GH.ProfName(pid) } end
+        return list
+    end, function() return GH.db.settings.crProf or "all" end, function(v)
+        GH.db.settings.crProf = (v ~= "all") and v or nil
+        state.offset = 0
+        Rebuild()
+    end)
+    crBtn:SetPoint("RIGHT", search, "RIGHT", -3, 0)
+    crBtn:HookScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Profession", 1, 1, 1)
+        GameTooltip:AddLine("Show every profession, or just one.", SOFT[1], SOFT[2], SOFT[3], true)
+        GameTooltip:Show()
+    end)
+    crBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    crBtn:Hide()
+    frame.crBtn = crBtn
+
     -- list
     local listBox = S.Panel(frame, T.field)
     listBox:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -6)
@@ -2161,10 +2412,12 @@ local function Build()
         row.right:SetPoint("RIGHT", -4, 0)
         row.text = S.Text(row, 12, T.text)
         row.text:SetWordWrap(false)
+        row.listRow = true
         row:SetScript("OnClick", ClickRow)
         row:SetScript("OnEnter", function(r)
             r.hl:Show()
             local dd = r.data
+            if dd and dd.kind == "crafter" then CrafterTip(r); return end
             local rid = dd and (dd.kind == "recipe" and dd.id or dd.kind == "req" and dd.rc)
             local c = rid and GH.db.recipes[rid]
             if c and c.o then ItemTip(r, c.o) end
@@ -2217,6 +2470,7 @@ local function Build()
     local inner = CreateFrame("Frame", nil, box)
     inner:SetAllPoints()
     d.box = inner
+    d.panel = box
 
     local icon = CreateFrame("Button", nil, inner)
     icon:SetSize(36, 36)
@@ -2440,6 +2694,7 @@ local function Build()
 
     BuildOptions()
     BuildAlts()
+    BuildCrafter()
     if GH.PrepPanel then frame.prep = GH.PrepPanel.Build(frame) end
     if GH.CalPanel then frame.cal = GH.CalPanel.Build(frame) end
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end

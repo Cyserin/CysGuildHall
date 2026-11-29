@@ -2,6 +2,11 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.4.0
+- New **Crafters** tab (next to Crafting): every profession in the guild with its crafters and their skill ("245 / 300"), highest first. Maxed skill shows green. Alts fold under their main like on the Crafting tab ("+2 alts").
+- **Profession** dropdown next to the search box: All professions or just one. The search box finds a crafter or a profession by name.
+- Pick a crafter to see all their characters' professions with skill and how many recipes each knows, whether they're online, and a **Whisper** button. Click a profession there to browse it on the Crafting tab.
+
 ## 1.3.3
 - Bank tab: **Type** dropdown (All types, Trade Goods, Recipe, Consumable...) next to the Tab dropdown; the Sort dropdown adds **Type**.
 - Bank list: the third column shows the tab only when several tabs are in view (All tabs and more than one tab); otherwise it shows the item's type (Cloth, Leather, Food & Drink...). Item icons get a quality-colored edge (green and up).
