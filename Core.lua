@@ -16,13 +16,16 @@ GH.PROTO = 1
 --------------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
 local handlers = {}
+-- Returns false when the game doesn't know the event (RegisterEvent on an unknown name is a
+-- hard error that would stop the rest of the calling file from loading).
 function GH.On(event, fn)
     if not handlers[event] then
+        if not pcall(ev.RegisterEvent, ev, event) then return false end
         handlers[event] = {}
-        ev:RegisterEvent(event)
     end
     local list = handlers[event]
     list[#list + 1] = fn
+    return true
 end
 ev:SetScript("OnEvent", function(_, event, ...)
     local list = handlers[event]
@@ -798,6 +801,7 @@ SlashCmdList.CYSGUILDHALL = function(msg)
     elseif msg == "gaps" then
         if GH.Window then GH.Window.Open(nil, "gaps") end
     elseif msg == "bank" or msg == "gbank" then
+        if GH.Bank and GH.Bank.IsOpen and GH.Bank.IsOpen() then GH.Bank.Refresh() end
         if GH.Window then GH.Window.Open(nil, "bank") end
     elseif msg == "requests" then
         if GH.Window then GH.Window.Open(nil, "requests") end

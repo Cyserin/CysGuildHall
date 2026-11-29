@@ -282,10 +282,65 @@ local function ScanSoon()
     scanTimer = C_Timer.NewTimer(2, function() scanTimer = nil; Scan() end)
 end
 
-GH.On("GUILDBANKFRAME_OPENED", function() bankOpen = true; ScanSoon() end)
-GH.On("GUILDBANKBAGSLOTS_CHANGED", ScanSoon)
-GH.On("GUILDBANK_UPDATE_MONEY", ScanSoon)
-GH.On("GUILDBANKFRAME_CLOSED", function()
+-- The client only holds the items of tabs it has asked the server for (normally just the
+-- one on screen), so ask for every tab we can see; each answer fires
+-- GUILDBANKBAGSLOTS_CHANGED, which rescans.
+local function QueryTabs()
+    if not QueryGuildBankTab or not GetNumGuildBankTabs then return end
+    local tabs = math.min(GetNumGuildBankTabs() or 0, MAX_TABS)
+    for tab = 1, tabs do
+        C_Timer.After(0.3 * tab, function()
+            if not bankOpen then return end
+            local _, _, viewable = GetGuildBankTabInfo(tab)
+            if viewable then QueryGuildBankTab(tab) end
+        end)
+    end
+end
+
+local function Opened()
+    if bankOpen then return end
+    bankOpen = true
+    QueryTabs()
+    ScanSoon()
+    GH.Fire("GBANK")
+end
+
+local function Closed()
+    if not bankOpen then return end
     bankOpen = false
     if scanTimer then scanTimer:Cancel(); scanTimer = nil end
+    GH.Fire("GBANK")
+end
+
+function B.IsOpen() return bankOpen end
+function B.Refresh()
+    if not bankOpen then return end
+    QueryTabs()
+    ScanSoon()
+end
+
+-- Opening / closing. Forever runs on the modern client, where the guild bank is a
+-- "player interaction" (GUILDBANKFRAME_OPENED/CLOSED no longer exist); the old events are
+-- kept for clients that still have them.
+local GUILD_BANKER = (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.GuildBanker) or 10
+GH.On("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", function(kind) if kind == GUILD_BANKER then Opened() end end)
+GH.On("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(kind) if kind == GUILD_BANKER then Closed() end end)
+GH.On("GUILDBANKFRAME_OPENED", Opened)
+GH.On("GUILDBANKFRAME_CLOSED", Closed)
+
+-- Fallback for when neither open event fired (e.g. /reload at the bank): slot updates
+-- count as "open" only if the game confirms we are at the guild bank, so a stray event
+-- elsewhere can never read empty tabs and wipe the shared stock.
+local function AtBank()
+    local pim = C_PlayerInteractionManager
+    if pim and pim.IsInteractingWithNpcOfType then
+        return pim.IsInteractingWithNpcOfType(GUILD_BANKER) and true or false
+    end
+    local f = _G.GuildBankFrame
+    return f and f:IsShown() and true or false
+end
+GH.On("GUILDBANKBAGSLOTS_CHANGED", function()
+    if bankOpen then ScanSoon() elseif AtBank() then Opened() end
 end)
+GH.On("GUILDBANK_UPDATE_MONEY", ScanSoon)
+GH.On("GUILDBANK_UPDATE_TABS", ScanSoon)

@@ -11,6 +11,17 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.3.2",
+        added = {
+            "Bank tab: a Refresh button next to Sort. Click it while you're at the guild bank to read every tab again and share it with the guild.",
+        },
+    },
+    { version = "1.3.1",
+        fixed = {
+            "Guild bank: opening the guild bank now reads it on WoW Forever (it was never picked up before, so the Bank tab stayed empty). Every tab you can see is loaded and shared, not just the one on screen.",
+            "/guildhall bank while you're at the guild bank re-reads it right away.",
+        },
+    },
     { version = "1.3.0",
         added = {
             "Guild bank stock: a new Bank tab lists everything in the guild bank, with counts, the tab each item is in, and the bank's gold. Tab and Sort dropdowns, plus search. Pick an item to see it per tab and who in the guild can craft it.",

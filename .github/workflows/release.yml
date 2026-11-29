@@ -75,3 +75,18 @@ jobs:
           GITHUB_OAUTH: ${{ github.token }}
         with:
           args: -g forever -n "{package-name}-{project-version}:Cys's Guild Hall {project-version}"
+                - name: Post to Discord
+        if: env.DISCORD_WEBHOOK != ''
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          tail -n +2 RELEASE_NOTES.md | sed '/./,$!d' | head -c 3800 > discord.md
+          jq -n \
+            --arg title "🏰 Cys's Guild Hall $tag released" \
+            --arg url "https://www.curseforge.com/projects/1817389" \
+            --rawfile desc discord.md \
+            '{ username: "Guild Hall Updates",
+               embeds: [{ title: $title, url: $url, description: $desc, color: 14263329,
+                 footer: { text: "Update through the CurseForge app, then restart WoW." } }] }' \
+          | curl -sS --fail -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK"

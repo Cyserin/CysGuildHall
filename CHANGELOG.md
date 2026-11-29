@@ -2,6 +2,13 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.3.2
+- Bank tab: **Refresh** button next to the Sort dropdown. While you're at the guild bank it reads every tab again and shares it; away from the bank it's greyed out.
+
+## 1.3.1
+- Fixed: the guild bank was never read on WoW Forever, so the Bank tab stayed empty and nothing was shared. Guild Hall now detects the guild bank the way Forever's client opens it, and loads every tab you can see (not just the one on screen) before reading.
+- `/guildhall bank` while standing at the guild bank re-reads it right away.
+
 ## 1.3.0
 - **Guild bank stock**: new **Bank** tab (between Gaps and Raid Prep). Every item in the guild bank with its count and tab, the bank's gold, a Tab dropdown (All tabs or one), a Sort dropdown (Name / Count / Tab) and search. The detail side shows the gold and every tab (who read it and when); pick an item to see it per tab, how many you have, and the guild's crafters. Shift-click links the item.
 - Shared automatically: opening the guild bank reads the tabs you can see and sends them to the guild (new message K, hello "*=1"; older versions ignore it). Each tab keeps its own read, so a member who sees fewer tabs never wipes the others.

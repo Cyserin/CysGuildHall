@@ -224,6 +224,7 @@ end
 function Paint()
     if not panel or not panel:IsShown() then return end
     if panel.tabDD.Refresh then panel.tabDD:Refresh() end
+    panel.refresh:SetActive(GH.Bank.IsOpen())
     local list, total = List()
     state.list = list
     PaintList(list)
@@ -271,7 +272,7 @@ function UI.Build(frame)
     panel:SetScript("OnShow", function() Paint() end)
 
     -- filter row
-    local search = S.EditBox(panel, 170, 22)
+    local search = S.EditBox(panel, 150, 22)
     search:SetPoint("TOPLEFT", 10, -10)
     search:SetSearch()
     search.hint:SetText("Search the bank...")
@@ -300,6 +301,28 @@ function UI.Build(frame)
         GameTooltip:Show()
     end)
     sortDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- Refresh: read the guild bank again (only while standing at it)
+    local refresh = S.Button(panel, 64, 22, "Refresh")
+    refresh:SetPoint("LEFT", sortDD, "RIGHT", 8, 0)
+    refresh:SetScript("OnClick", function(s)
+        if not GH.Bank.IsOpen() then return end
+        GH.Bank.Refresh()
+        s:SetLabel("Reading...")
+        C_Timer.After(3, function() s:SetLabel("Refresh") end)
+    end)
+    refresh:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Read the guild bank again", 1, 1, 1)
+        if GH.Bank.IsOpen() then
+            GameTooltip:AddLine("Loads every tab you can see and shares it with the guild.", 0.84, 0.77, 0.62, true)
+        else
+            GameTooltip:AddLine("Open the guild bank first. It's also read on its own every time you open it.", 0.84, 0.77, 0.62, true)
+        end
+        GameTooltip:Show()
+    end)
+    refresh:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.refresh = refresh
 
     -- item list
     local box = S.Panel(panel, T.field)
