@@ -11,6 +11,16 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.3.3",
+        added = {
+            "Bank tab: a Type dropdown (Trade Goods, Recipe, Consumable...) to filter the list, and Type in the Sort dropdown.",
+            "Bank summary: Recent changes shows what went in or out of the guild bank (\"+12 Undermine Clam Chowder\"), newest first. It fills in from the next time the bank is read.",
+        },
+        improved = {
+            "Bank list: with one tab in view, the last column shows the item's type (Cloth, Leather...) instead of the tab name on every line. Item icons have a quality-colored edge.",
+            "Bank summary: each tab shows how many of its slots are used, orange when nearly full and red when full.",
+        },
+    },
     { version = "1.3.2",
         added = {
             "Bank tab: a Refresh button next to Sort. Click it while you're at the guild bank to read every tab again and share it with the guild.",

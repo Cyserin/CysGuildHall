@@ -5,9 +5,11 @@
 -- the bank without visiting it. Each tab has its own revision (server time of the
 -- read), so a member who can only see tab 1 never wipes an officer's read of tab 3.
 -- Saved per guild:
---   g.gb.tabs[tab] = { rev, by, n = tab name, i = icon, items = { [itemID] = count } }
+--   g.gb.tabs[tab] = { rev, by, n = tab name, i = icon, s = slots used, items = { [itemID] = count } }
 --   g.gb.money     = { rev, by, c = copper }
--- Message: "K~tab~rev~i~n~body" (tab 0 = gold, body = copper; else "name^icon^by^id:count.id:count")
+--   g.gb.log       = { { r = rev, tab, by, d = { [itemID] = +/-count } }, ... } newest first (local only)
+-- Message: "K~tab~rev~i~n~body" (tab 0 = gold, body = copper; else "name^icon^by^id:count.id:count^slots")
+-- (1.3.3 added "^slots" at the end; older versions read it as part of the item list and skip it)
 -- Hello: "*=1" (we understand K) and "*<tab>=<rev>" per tab we hold.
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
@@ -17,6 +19,7 @@ GH.Bank = B
 local SLOTS = MAX_GUILDBANK_SLOTS_PER_TAB or 98
 local CHUNK = 200
 local MAX_TABS = 8
+local LOG_MAX = 12
 
 local function Store()
     local g = GH.Guild()
@@ -57,6 +60,31 @@ function B.HasData()
     return #B.Tabs() > 0
 end
 
+function B.Slots() return SLOTS end
+
+-- Recent changes, newest first: { r, tab, by, d = { [itemID] = delta } }
+function B.Log()
+    local gb = B.Data()
+    return gb and gb.log or {}
+end
+
+-- note what changed in a tab between two reads (skips the first read of a tab)
+local function Note(gb, tab, old, items, rev, by)
+    if not old or old.gone or not old.items then return end
+    local d, any = {}, false
+    for id, c in pairs(items) do
+        local diff = c - (old.items[id] or 0)
+        if diff ~= 0 then d[id] = diff; any = true end
+    end
+    for id, c in pairs(old.items) do
+        if not items[id] then d[id] = -c; any = true end
+    end
+    if not any then return end
+    gb.log = gb.log or {}
+    table.insert(gb.log, 1, { r = rev, tab = tab, by = by, d = d })
+    for i = #gb.log, LOG_MAX + 1, -1 do gb.log[i] = nil end
+end
+
 --------------------------------------------------------------------------------
 -- Encoding
 --------------------------------------------------------------------------------
@@ -92,7 +120,7 @@ local function Body(tab)
     local t = gb and gb.tabs and gb.tabs[tab]
     if not t then return nil end
     if t.gone then return "^^^" end
-    return Clean(t.n) .. "^" .. IconOut(t.i) .. "^" .. Clean(t.by) .. "^" .. ItemsOut(t.items)
+    return Clean(t.n) .. "^" .. IconOut(t.i) .. "^" .. Clean(t.by) .. "^" .. ItemsOut(t.items) .. "^" .. GH.To36(t.s or 0)
 end
 
 local function Rev(tab)
@@ -144,12 +172,17 @@ local function Apply(tab, rev, body)
         if name == "" and icon == "" and by == "" and list == "" then
             gb.tabs[tab] = { rev = rev, gone = true }
         else
+            local slots
+            local l, s36 = list:match("^(.-)%^(%w*)$")
+            if l then list, slots = l, GH.From36(s36) end
             local items = {}
             for id36, c36 in list:gmatch("(%w+):(%w+)") do
                 local id, c = GH.From36(id36), GH.From36(c36)
                 if id and c and c > 0 then items[id] = c end
             end
-            gb.tabs[tab] = { rev = rev, n = name, i = IconIn(icon), by = by ~= "" and by or nil, items = items }
+            by = by ~= "" and by or nil
+            Note(gb, tab, gb.tabs[tab], items, rev, by)
+            gb.tabs[tab] = { rev = rev, n = name, i = IconIn(icon), by = by, s = (slots and slots > 0) and slots or nil, items = items }
         end
     end
     GH.Fire("GBANK")
@@ -230,12 +263,13 @@ local function Scan()
     for tab = 1, math.min(tabs, MAX_TABS) do
         local name, icon, viewable = GetGuildBankTabInfo(tab)
         if viewable then
-            local items, any = {}, false
+            local items, any, used = {}, false, 0
             for slot = 1, SLOTS do
                 local link = GetGuildBankItemLink(tab, slot)
                 local id = link and tonumber(link:match("|Hitem:(%d+)"))
                 if id then
                     any = true
+                    used = used + 1
                     local _, count = GetGuildBankItemInfo(tab, slot)
                     items[id] = (items[id] or 0) + math.max(1, count or 1)
                 end
@@ -245,10 +279,13 @@ local function Scan()
             local trust = any or tab == cur or not old or not old.items or not next(old.items)
             if trust then
                 if not old or old.gone or not Same(old.items, items) or old.n ~= name then
-                    gb.tabs[tab] = { rev = NewRev(old and old.rev), n = name, i = icon, by = me, items = items }
+                    local rev = NewRev(old and old.rev)
+                    Note(gb, tab, old, items, rev, me)
+                    gb.tabs[tab] = { rev = rev, n = name, i = icon, by = me, s = used, items = items }
                     changed[#changed + 1] = tab
-                elseif old.i ~= icon then
-                    old.i = icon
+                else
+                    if old.i ~= icon then old.i = icon end
+                    if old.s ~= used then old.s = used end
                 end
             end
         end

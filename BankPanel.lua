@@ -1,9 +1,10 @@
 --------------------------------------------------------------------------------
 -- Cys's Guild Hall - Bank tab
 -- Left: everything in the guild bank (shared by whoever opened it last), one line per
--- item with the count and the tab it sits in. Tab dropdown, Sort dropdown, search.
--- Right: the bank's gold and its tabs (who read each one and when); pick an item to
--- see it per tab and who in the guild can craft it.
+-- item with the count and the tab it sits in (or its type, when there's only one tab in
+-- view). Tab, Type and Sort dropdowns, search.
+-- Right: the bank's gold, its tabs (slots used, who read each one and when) and recent
+-- changes; pick an item to see it per tab and who in the guild can craft it.
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -14,7 +15,7 @@ local SOFT = { 0.84, 0.77, 0.62, 1 }
 local ROWS, ROW_H, HEAD_H = 15, 22, 18
 
 local panel
-local state = { sel = nil, offset = 0, query = "", tab = 0, sort = "name", list = {} }
+local state = { sel = nil, offset = 0, query = "", tab = 0, type = "all", sort = "name", list = {} }
 
 local Paint, PaintList
 
@@ -57,11 +58,29 @@ end
 
 local function Name(id) return GH.Prof.ItemName(id) or ("Item " .. id) end
 
+local function Quality(id)
+    return C_Item.GetItemQualityByID(id) or (GH.db.quality and GH.db.quality[id])
+end
+
 local function QualityHex(id)
-    local q = C_Item.GetItemQualityByID(id) or (GH.db.quality and GH.db.quality[id])
+    local q = Quality(id)
     local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
     if c then return ("%02x%02x%02x"):format(math.floor(c.r * 255), math.floor(c.g * 255), math.floor(c.b * 255)) end
     return "e0e0e0"
+end
+
+-- item class (number), class name and subclass name; works before the item is cached
+local Instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local function TypeOf(id)
+    local _, typ, sub, _, _, cls = Instant(id)
+    typ = (typ and typ ~= "") and typ or "Other"
+    sub = (sub and sub ~= "") and sub or typ
+    return cls or -1, typ, sub
+end
+
+-- the third column shows the tab only when several tabs are in view
+local function ShowTabColumn()
+    return state.tab == 0 and #GH.Bank.Tabs() > 1
 end
 
 local function TabName(tab)
@@ -88,7 +107,27 @@ local SORTS = {
         if a.first ~= b.first then return a.first < b.first end
         return a.name < b.name
     end,
+    type = function(a, b)
+        if a.typ ~= b.typ then return a.typ < b.typ end
+        if a.sub ~= b.sub then return a.sub < b.sub end
+        return a.name < b.name
+    end,
 }
+
+-- item classes present in the tabs in view: { { cls, name } } A-Z
+local function Types()
+    local seen, out = {}, {}
+    for _, e in ipairs(GH.Bank.Tabs()) do
+        if state.tab == 0 or state.tab == e.tab then
+            for id in pairs(e.t.items or {}) do
+                local cls, typ = TypeOf(id)
+                if not seen[cls] then seen[cls] = true; out[#out + 1] = { cls, typ } end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a[2] < b[2] end)
+    return out
+end
 
 local function List()
     local byId, out, total = {}, {}, 0
@@ -108,8 +147,11 @@ local function List()
     local q = state.query:lower()
     for id, it in pairs(byId) do
         it.name = Name(id)
-        total = total + it.count
-        if q == "" or it.name:lower():find(q, 1, true) then out[#out + 1] = it end
+        it.cls, it.typ, it.sub = TypeOf(id)
+        if state.type == "all" or state.type == it.cls then
+            total = total + it.count
+            if q == "" or it.name:lower():find(q, 1, true) then out[#out + 1] = it end
+        end
     end
     table.sort(out, SORTS[state.sort] or SORTS.name)
     return out, total
@@ -119,6 +161,8 @@ function PaintList(list)
     if not panel then return end
     local max = math.max(0, #list - ROWS)
     state.offset = math.min(state.offset, max)
+    local showTab = ShowTabColumn()
+    panel.col3:SetText(showTab and "TAB" or "TYPE")
     for i = 1, ROWS do
         local r = panel.rows[i]
         local it = list[state.offset + i]
@@ -126,9 +170,16 @@ function PaintList(list)
         if it then
             r:Show()
             r.icon:SetTexture(C_Item.GetItemIconByID(it.id) or 134400)
+            local q = Quality(it.id)
+            local c = q and q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+            if c then r.edge:SetColorTexture(c.r, c.g, c.b, 0.9) else r.edge:SetColorTexture(0, 0, 0, 0.8) end
             r.name:SetText("|cff" .. QualityHex(it.id) .. it.name .. "|r")
             r.count:SetText(tostring(it.count))
-            r.where:SetText(#it.tabs == 1 and TabName(it.tabs[1]) or (#it.tabs .. " tabs"))
+            if showTab then
+                r.where:SetText(#it.tabs == 1 and TabName(it.tabs[1]) or (#it.tabs .. " tabs"))
+            else
+                r.where:SetText(it.sub)
+            end
             r.sel:SetShown(state.sel == it.id)
         else
             r:Hide()
@@ -150,14 +201,42 @@ local function Summary()
     lines[#lines + 1] = " "
     lines[#lines + 1] = Head("Tabs")
     for _, e in ipairs(GH.Bank.Tabs()) do
-        local n, stacks = 0, 0
-        for _, c in pairs(e.t.items or {}) do n = n + 1; stacks = stacks + c end
+        local n = 0
+        for _ in pairs(e.t.items or {}) do n = n + 1 end
         local icon = e.t.i and ("|T" .. tostring(e.t.i) .. ":14:14|t ") or ""
-        lines[#lines + 1] = ("%s|cffffffff%s|r  |cffd6c49e%d items|r"):format(icon, TabName(e.tab), n)
+        local slots = ""
+        if e.t.s then
+            local full = e.t.s / GH.Bank.Slots()
+            local hex = full >= 0.95 and "ff5050" or full >= 0.8 and "ffa040" or "8a8a8a"
+            slots = ("  |cff8a8a8a\194\183|r  |cff%s%d/%d slots|r"):format(hex, e.t.s, GH.Bank.Slots())
+        end
+        lines[#lines + 1] = ("%s|cffffffff%s|r  |cffd6c49e%d %s|r%s"):format(icon, TabName(e.tab), n, n == 1 and "item" or "items", slots)
         lines[#lines + 1] = ("      |cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or "")
     end
+    -- recent changes (seen by this client), one line per item, newest first
+    local changes = {}
+    for _, entry in ipairs(GH.Bank.Log()) do
+        local ids = {}
+        for id in pairs(entry.d) do ids[#ids + 1] = id end
+        table.sort(ids, function(a, b) return math.abs(entry.d[a]) > math.abs(entry.d[b]) end)
+        for _, id in ipairs(ids) do
+            if #changes >= 8 then break end
+            local v = entry.d[id]
+            changes[#changes + 1] = ("%s  %s  |cff8a8a8a\194\183 %s \194\183 %s|r"):format(
+                v > 0 and ("|cff4ade80+" .. v .. "|r") or ("|cffff6060" .. v .. "|r"),
+                "|cff" .. QualityHex(id) .. Name(id) .. "|r", TabName(entry.tab), Ago(entry.r))
+        end
+        if #changes >= 8 then break end
+    end
     lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cff8a8a8aUpdated whenever someone running Guild Hall opens the guild bank. Tabs they can't see keep the last read.|r"
+    lines[#lines + 1] = Head("Recent changes")
+    if #changes == 0 then
+        lines[#lines + 1] = "|cff8a8a8aNothing yet. Changes show up here from the next time the bank is read.|r"
+    else
+        for _, l in ipairs(changes) do lines[#lines + 1] = l end
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cff8a8a8aUpdated whenever someone running Guild Hall opens the guild bank.|r"
     return table.concat(lines, "\n")
 end
 
@@ -224,6 +303,7 @@ end
 function Paint()
     if not panel or not panel:IsShown() then return end
     if panel.tabDD.Refresh then panel.tabDD:Refresh() end
+    if panel.typeDD.Refresh then panel.typeDD:Refresh() end
     panel.refresh:SetActive(GH.Bank.IsOpen())
     local list, total = List()
     state.list = list
@@ -272,10 +352,10 @@ function UI.Build(frame)
     panel:SetScript("OnShow", function() Paint() end)
 
     -- filter row
-    local search = S.EditBox(panel, 150, 22)
+    local search = S.EditBox(panel, 112, 22)
     search:SetPoint("TOPLEFT", 10, -10)
     search:SetSearch()
-    search.hint:SetText("Search the bank...")
+    search.hint:SetText("Search bank...")
     search:SetScript("OnTextChanged", function(e)
         e.hint:SetShown(e:GetText() == "")
         state.query = e:GetText() or ""
@@ -284,17 +364,30 @@ function UI.Build(frame)
     end)
     search:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
     panel.search = search
-    local tabDD = S.Dropdown(panel, 140, 22, function()
+    local tabDD = S.Dropdown(panel, 100, 22, function()
         local items = { { 0, "All tabs" } }
         for _, e in ipairs(GH.Bank.Tabs()) do items[#items + 1] = { e.tab, TabName(e.tab) } end
         return items
-    end, function() return state.tab end, function(v) state.tab = v; state.offset = 0; Paint() end)
+    end, function() return state.tab end, function(v) state.tab = v; state.type = "all"; state.offset = 0; Paint() end)
     tabDD:SetPoint("LEFT", search, "RIGHT", 8, 0)
     panel.tabDD = tabDD
-    local sortDD = S.Dropdown(panel, 100, 22, function()
-        return { { "name", "Name" }, { "count", "Count" }, { "tab", "Tab" } }
+    local typeDD = S.Dropdown(panel, 100, 22, function()
+        local items = { { "all", "All types" } }
+        for _, t in ipairs(Types()) do items[#items + 1] = t end
+        return items
+    end, function() return state.type end, function(v) state.type = v; state.offset = 0; Paint() end)
+    typeDD:SetPoint("LEFT", tabDD, "RIGHT", 8, 0)
+    typeDD:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Item type", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    typeDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.typeDD = typeDD
+    local sortDD = S.Dropdown(panel, 72, 22, function()
+        return { { "name", "Name" }, { "count", "Count" }, { "type", "Type" }, { "tab", "Tab" } }
     end, function() return state.sort end, function(v) state.sort = v; state.offset = 0; Paint() end)
-    sortDD:SetPoint("LEFT", tabDD, "RIGHT", 8, 0)
+    sortDD:SetPoint("LEFT", typeDD, "RIGHT", 8, 0)
     sortDD:HookScript("OnEnter", function(s)
         GameTooltip:SetOwner(s, "ANCHOR_TOP")
         GameTooltip:SetText("Sort by", 1, 1, 1)
@@ -303,7 +396,7 @@ function UI.Build(frame)
     sortDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Refresh: read the guild bank again (only while standing at it)
-    local refresh = S.Button(panel, 64, 22, "Refresh")
+    local refresh = S.Button(panel, 60, 22, "Refresh")
     refresh:SetPoint("LEFT", sortDD, "RIGHT", 8, 0)
     refresh:SetScript("OnClick", function(s)
         if not GH.Bank.IsOpen() then return end
@@ -349,6 +442,7 @@ function UI.Build(frame)
         h:SetPoint("TOPLEFT", hd[2], -4)
         h:SetWidth(hd[3])
         h:SetText(hd[1]:upper())
+        panel.col3 = h
     end
     panel.rows = {}
     for i = 1, ROWS do
@@ -363,6 +457,9 @@ function UI.Build(frame)
         r.sel = S.Selection(r)
         r.sel:SetAllPoints()
         r.sel:Hide()
+        r.edge = r:CreateTexture(nil, "ARTWORK", nil, -1)
+        r.edge:SetSize(19, 19)
+        r.edge:SetPoint("LEFT", 5, 0)
         r.icon = r:CreateTexture(nil, "ARTWORK")
         r.icon:SetSize(17, 17)
         r.icon:SetPoint("LEFT", 6, 0)
