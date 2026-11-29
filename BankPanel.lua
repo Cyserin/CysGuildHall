@@ -20,7 +20,7 @@ local ROWS, ROW_H, HEAD_H = 15, 22, 18
 
 local panel
 local state = { sel = nil, offset = 0, query = "", tab = 0, type = "all", sort = "name", view = "summary", list = {} }
-local LOG_LINES = 14
+local LOG_LINES = 16
 
 -- folded type groups, remembered between sessions: [type name] = true
 local function Folds()
@@ -321,8 +321,10 @@ end
 
 -- the game's bank log, newest first, following the Tab dropdown (gold shows under All tabs)
 local function LogAgo(t)
-    if GetServerTime() - (t or 0) < 3600 then return "under 1 h ago" end
-    return Ago(t)
+    local d = GetServerTime() - (t or 0)
+    if d < 3600 then return "<1 h" end
+    if d < 86400 then return math.floor(d / 3600) .. " h" end
+    return math.floor(d / 86400) .. " d"
 end
 
 local function LogText()
@@ -337,38 +339,49 @@ local function LogText()
         return table.concat(lines, "\n")
     end
     lines[#lines + 1] = ("|cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(r), by and (" by " .. GH.Short(by)) or "")
-    local all = GH.Bank.BankLog(state.tab ~= 0 and state.tab or nil)
-    local showTab = state.tab == 0
+    local raw = GH.Bank.BankLog(state.tab ~= 0 and state.tab or nil)
+    -- merge repeats (same person, same thing, same tab, same hour): 4x "+20 Chowder" -> "+80 Chowder (4x)"
+    local all = {}
+    for _, x in ipairs(raw) do
+        local p, e = all[#all], x.e
+        if p and p.tab == x.tab and p.e.k == e.k and p.e.who == e.who and p.e.id == e.id
+            and p.e.t == e.t and p.e.a == e.a and p.e.b == e.b then
+            p.e.c = (p.e.c or 0) + (e.c or 0)
+            p.n = p.n + 1
+        else
+            all[#all + 1] = { tab = x.tab, n = 1, e = { k = e.k, who = e.who, id = e.id, c = e.c, a = e.a, b = e.b, t = e.t } }
+        end
+    end
+    local showTab = ShowTabColumn()
     local gray = "|cff8a8a8a"
+    local dot = gray .. " \194\183 |r"
     for i = 1, math.min(LOG_LINES, #all) do
         local tab, e = all[i].tab, all[i].e
         local who = "|cffffffff" .. (e.who and GH.Short(e.who) or "Unknown") .. "|r"
-        local when = gray .. LogAgo(e.t) .. "|r"
+        local when = dot .. gray .. LogAgo(e.t) .. (all[i].n > 1 and (" (" .. all[i].n .. "x)") or "") .. "|r"
         local item = e.id and ("|cff" .. QualityHex(e.id) .. Name(e.id) .. "|r") or "?"
         local c = e.c or 0
         local l
         if tab == 0 then
             local amt = Money(c)
-            if e.k == "deposit" then l = ("|cff4ade80+|r%s  %s %s"):format(amt, who, when)
-            elseif e.k == "depositSummary" then l = ("|cff4ade80+|r%s  %s(loot share)|r %s %s"):format(amt, gray, who, when)
-            elseif e.k == "repair" then l = ("|cffff6060-|r%s  %s(repairs)|r %s %s"):format(amt, gray, who, when)
-            elseif e.k == "buyTab" then l = ("%s %sbought a tab for|r %s %s"):format(who, gray, amt, when)
-            else l = ("|cffff6060-|r%s  %s %s"):format(amt, who, when) end
+            if e.k == "deposit" then l = ("|cff4ade80+|r%s%s%s%s"):format(amt, dot, who, when)
+            elseif e.k == "depositSummary" then l = ("|cff4ade80+|r%s %s(loot)|r%s%s%s"):format(amt, gray, dot, who, when)
+            elseif e.k == "repair" then l = ("|cffff6060-|r%s %s(repairs)|r%s%s%s"):format(amt, gray, dot, who, when)
+            elseif e.k == "buyTab" then l = ("%s %sbought a tab:|r %s%s"):format(who, gray, amt, when)
+            else l = ("|cffff6060-|r%s%s%s%s"):format(amt, dot, who, when) end
         elseif e.k == "move" then
-            l = ("%s %smoved|r %d %s %s(%s > %s)|r %s"):format(who, gray, c, item, gray, TabName(e.a or tab), TabName(e.b or tab), when)
+            l = ("%s %smoved|r %d %s %s(%s > %s)|r%s"):format(who, gray, c, item, gray, TabName(e.a or tab), TabName(e.b or tab), when)
         else
             local sign = e.k == "deposit" and ("|cff4ade80+" .. c .. "|r") or ("|cffff6060-" .. c .. "|r")
-            l = ("%s %s  %s%s %s"):format(sign, item, who, showTab and (gray .. " \194\183 " .. TabName(tab) .. "|r") or "", when)
+            l = ("%s %s%s%s%s%s"):format(sign, item, dot, who, showTab and (dot .. gray .. TabName(tab) .. "|r") or "", when)
         end
         lines[#lines + 1] = l
     end
     if #all == 0 then
         lines[#lines + 1] = "|cff8a8a8aNo entries for this tab.|r"
     elseif #all > LOG_LINES then
-        lines[#lines + 1] = ("|cff8a8a8aNewest %d of %d. Pick one tab in the Tab dropdown to see more of it.|r"):format(LOG_LINES, #all)
+        lines[#lines + 1] = ("|cff8a8a8aNewest %d of %d (pick a tab to see more)|r"):format(LOG_LINES, #all)
     end
-    lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cff8a8a8aFrom the game's own log, read when you open the guild bank (tabs you can see). Kept on your side only, not shared with the guild.|r"
     return table.concat(lines, "\n")
 end
 
@@ -754,6 +767,13 @@ function UI.Build(frame)
         return { { "summary", "Summary" }, { "log", "Bank log" } }
     end, function() return state.view end, function(v) state.view = v; Paint() end)
     d.view:SetPoint("TOPRIGHT", -8, -8)
+    d.view:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Summary / Bank log", 1, 1, 1)
+        GameTooltip:AddLine("Bank log is the game's own guild bank log, read when you open the guild bank (the tabs you can see). It's kept on your side only, not shared with the guild.", 0.84, 0.77, 0.62, true)
+        GameTooltip:Show()
+    end)
+    d.view:HookScript("OnLeave", function() GameTooltip:Hide() end)
     d.view:Hide()
     d.text:SetWordWrap(true)
     if d.text.SetSpacing then d.text:SetSpacing(3) end
