@@ -10,6 +10,8 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Bank <-> crafting: list lines get a small tag. Recipe items show **Known** (someone in the guild knows it), **Learnable** (a member with that profession hasn't learned it) or **Unlearned** (nobody has that profession); items used by recipes the guild knows (or recipes on the shared lists nobody has learned yet) show **Reagent**.
 - Bank item detail: recipe items show what they teach, who already knows it, and who could learn it (with their skill). Reagents show "Used in N guild recipes" and, separately, the recipes nobody has learned yet that use them.
 - Bank item detail: **Request a craft** button for anything a guildmate can make. It opens the item on the Crafting tab, where you pick the amount and delivery.
+- Bank tab: Sort dropdown adds **Type groups**: the list folds under one header per item type (Trade Goods, Recipe, Consumable...) with its item count and total. Click a header to fold or unfold it; folded groups are remembered.
+- Bank tab: **Bank log**. With no item picked, a dropdown on the right switches between Summary and the game's own guild bank log: deposits, withdrawals, moves and gold (repairs, loot share, tab purchases), newest first, with who and when. Follows the Tab dropdown (gold shows under All tabs). Read when you open the guild bank, for the tabs you can see, and kept on your side only (not shared).
 
 ## 1.3.2
 - Bank tab: **Refresh** button next to the Sort dropdown. While you're at the guild bank it reads every tab again and shares it; away from the bank it's greyed out.

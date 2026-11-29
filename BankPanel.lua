@@ -2,11 +2,13 @@
 -- Cys's Guild Hall - Bank tab
 -- Left: everything in the guild bank (shared by whoever opened it last), one line per
 -- item with the count and the tab it sits in (or its type, when there's only one tab in
--- view). Tab, Type and Sort dropdowns, search.
+-- view). Tab, Type and Sort dropdowns, search. Sort "Type groups" folds the list under
+-- one header per item type (click a header to fold/unfold; remembered).
 -- Right: the bank's gold, its tabs (slots used, who read each one and when) and recent
 -- changes; pick an item to see it per tab, who in the guild can craft it, and how it ties
 -- into guild crafting (recipe items: who knows it / who could learn it; reagents: which
--- guild recipes use it).
+-- guild recipes use it). With nothing picked, a dropdown switches the right side between
+-- the summary and the game's own bank log (who put in / took out what).
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -17,7 +19,14 @@ local SOFT = { 0.84, 0.77, 0.62, 1 }
 local ROWS, ROW_H, HEAD_H = 15, 22, 18
 
 local panel
-local state = { sel = nil, offset = 0, query = "", tab = 0, type = "all", sort = "name", list = {} }
+local state = { sel = nil, offset = 0, query = "", tab = 0, type = "all", sort = "name", view = "summary", list = {} }
+local LOG_LINES = 14
+
+-- folded type groups, remembered between sessions: [type name] = true
+local function Folds()
+    GH.db.bankFold = GH.db.bankFold or {}
+    return GH.db.bankFold
+end
 
 local Paint, PaintList
 
@@ -192,8 +201,24 @@ local function List()
             if q == "" or it.name:lower():find(q, 1, true) then out[#out + 1] = it end
         end
     end
-    table.sort(out, SORTS[state.sort] or SORTS.name)
-    return out, total
+    local kinds = #out
+    if state.sort ~= "group" then
+        table.sort(out, SORTS[state.sort] or SORTS.name)
+        return out, total, kinds
+    end
+    -- one header per item type, items A-Z by subtype then name; folded groups keep only the header
+    table.sort(out, SORTS.type)
+    local grouped, folds, head = {}, Folds(), nil
+    for _, it in ipairs(out) do
+        if not head or head.typ ~= it.typ then
+            head = { head = true, typ = it.typ, n = 0, count = 0, folded = folds[it.typ] and true or false }
+            grouped[#grouped + 1] = head
+        end
+        head.n = head.n + 1
+        head.count = head.count + it.count
+        if not head.folded then grouped[#grouped + 1] = it end
+    end
+    return grouped, total, kinds
 end
 
 function PaintList(list)
@@ -206,9 +231,21 @@ function PaintList(list)
         local r = panel.rows[i]
         local it = list[state.offset + i]
         r.data = it
-        if it then
+        if it and it.head then
+            r:Show()
+            r.icon:SetTexture(it.folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+            r.icon:SetTexCoord(0, 1, 0, 1)
+            r.edge:SetColorTexture(0, 0, 0, 0)
+            r.name:SetText("|cfff0c24a" .. it.typ .. "|r")
+            r.name:SetWidth(226)
+            r.tag:SetText("")
+            r.count:SetText("|cfff0c24a" .. it.count .. "|r")
+            r.where:SetText(it.n .. (it.n == 1 and " item" or " items"))
+            r.sel:Hide()
+        elseif it then
             r:Show()
             r.icon:SetTexture(C_Item.GetItemIconByID(it.id) or 134400)
+            r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
             local q = Quality(it.id)
             local c = q and q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
             if c then r.edge:SetColorTexture(c.r, c.g, c.b, 0.9) else r.edge:SetColorTexture(0, 0, 0, 0.8) end
@@ -282,6 +319,59 @@ local function Summary()
     return table.concat(lines, "\n")
 end
 
+-- the game's bank log, newest first, following the Tab dropdown (gold shows under All tabs)
+local function LogAgo(t)
+    if GetServerTime() - (t or 0) < 3600 then return "under 1 h ago" end
+    return Ago(t)
+end
+
+local function LogText()
+    local lines = { Head("Bank log") }
+    if not GH.Bank.HasLogAPI() then
+        lines[#lines + 1] = "|cff8a8a8aThis game client doesn't provide the guild bank log.|r"
+        return table.concat(lines, "\n")
+    end
+    local r, by = GH.Bank.LogRead()
+    if not r then
+        lines[#lines + 1] = "|cff8a8a8aNothing read yet. Open the guild bank and the log of every tab you can see is read and kept here.|r"
+        return table.concat(lines, "\n")
+    end
+    lines[#lines + 1] = ("|cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(r), by and (" by " .. GH.Short(by)) or "")
+    local all = GH.Bank.BankLog(state.tab ~= 0 and state.tab or nil)
+    local showTab = state.tab == 0
+    local gray = "|cff8a8a8a"
+    for i = 1, math.min(LOG_LINES, #all) do
+        local tab, e = all[i].tab, all[i].e
+        local who = "|cffffffff" .. (e.who and GH.Short(e.who) or "Unknown") .. "|r"
+        local when = gray .. LogAgo(e.t) .. "|r"
+        local item = e.id and ("|cff" .. QualityHex(e.id) .. Name(e.id) .. "|r") or "?"
+        local c = e.c or 0
+        local l
+        if tab == 0 then
+            local amt = Money(c)
+            if e.k == "deposit" then l = ("|cff4ade80+|r%s  %s %s"):format(amt, who, when)
+            elseif e.k == "depositSummary" then l = ("|cff4ade80+|r%s  %s(loot share)|r %s %s"):format(amt, gray, who, when)
+            elseif e.k == "repair" then l = ("|cffff6060-|r%s  %s(repairs)|r %s %s"):format(amt, gray, who, when)
+            elseif e.k == "buyTab" then l = ("%s %sbought a tab for|r %s %s"):format(who, gray, amt, when)
+            else l = ("|cffff6060-|r%s  %s %s"):format(amt, who, when) end
+        elseif e.k == "move" then
+            l = ("%s %smoved|r %d %s %s(%s > %s)|r %s"):format(who, gray, c, item, gray, TabName(e.a or tab), TabName(e.b or tab), when)
+        else
+            local sign = e.k == "deposit" and ("|cff4ade80+" .. c .. "|r") or ("|cffff6060-" .. c .. "|r")
+            l = ("%s %s  %s%s %s"):format(sign, item, who, showTab and (gray .. " \194\183 " .. TabName(tab) .. "|r") or "", when)
+        end
+        lines[#lines + 1] = l
+    end
+    if #all == 0 then
+        lines[#lines + 1] = "|cff8a8a8aNo entries for this tab.|r"
+    elseif #all > LOG_LINES then
+        lines[#lines + 1] = ("|cff8a8a8aNewest %d of %d. Pick one tab in the Tab dropdown to see more of it.|r"):format(LOG_LINES, #all)
+    end
+    lines[#lines + 1] = " "
+    lines[#lines + 1] = "|cff8a8a8aFrom the game's own log, read when you open the guild bank (tabs you can see). Kept on your side only, not shared with the guild.|r"
+    return table.concat(lines, "\n")
+end
+
 -- "Name (225), Name (180) +3", class colored when online, gray when not
 local function People(list, skill)
     local names = {}
@@ -307,6 +397,7 @@ local function PaintDetail()
     local d = panel.detail
     local id = state.sel
     d.btn:Hide()
+    d.view:Hide()
     if not GH.Bank.HasData() then
         d.body:Hide()
         d.none:SetText("Nobody has shared the guild bank yet.\n\nOpen the guild bank once (anyone running Guild Hall who can see a tab) and its contents show here for the whole guild.")
@@ -319,10 +410,12 @@ local function PaintDetail()
         d.icon:Hide()
         d.name:SetText("")
         d.sub:SetText("")
+        d.view:Show()
+        if d.view.Refresh then d.view:Refresh() end
         d.text:ClearAllPoints()
-        d.text:SetPoint("TOPLEFT", 10, -10)
+        d.text:SetPoint("TOPLEFT", 10, -38)
         d.text:SetPoint("BOTTOMRIGHT", -10, 10)
-        d.text:SetText(Summary())
+        d.text:SetText(state.view == "log" and LogText() or Summary())
         return
     end
     d.icon:Show()
@@ -420,10 +513,9 @@ function Paint()
     if panel.tabDD.Refresh then panel.tabDD:Refresh() end
     if panel.typeDD.Refresh then panel.typeDD:Refresh() end
     panel.refresh:SetActive(GH.Bank.IsOpen())
-    local list, total = List()
+    local list, total, kinds = List()
     state.list = list
     PaintList(list)
-    local kinds = #list
     if not GH.Bank.HasData() then
         panel.empty:SetText("No guild bank data yet.")
         panel.empty:Show()
@@ -500,12 +592,13 @@ function UI.Build(frame)
     typeDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
     panel.typeDD = typeDD
     local sortDD = S.Dropdown(panel, 72, 22, function()
-        return { { "name", "Name" }, { "count", "Count" }, { "type", "Type" }, { "tab", "Tab" } }
+        return { { "name", "Name" }, { "count", "Count" }, { "type", "Type" }, { "tab", "Tab" }, { "group", "Type groups" } }
     end, function() return state.sort end, function(v) state.sort = v; state.offset = 0; Paint() end)
     sortDD:SetPoint("LEFT", typeDD, "RIGHT", 8, 0)
     sortDD:HookScript("OnEnter", function(s)
         GameTooltip:SetOwner(s, "ANCHOR_TOP")
         GameTooltip:SetText("Sort by", 1, 1, 1)
+        GameTooltip:AddLine("Type groups: one header per item type. Click a header to fold or unfold it.", 0.84, 0.77, 0.62, true)
         GameTooltip:Show()
     end)
     sortDD:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -596,6 +689,12 @@ function UI.Build(frame)
         r:SetScript("OnClick", function(s)
             local it = s.data
             if not it then return end
+            if it.head then
+                local f = Folds()
+                f[it.typ] = not it.folded or nil
+                Paint()
+                return
+            end
             if IsModifiedClick("CHATLINK") then
                 local _, link = C_Item.GetItemInfo(it.id)
                 if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
@@ -606,7 +705,7 @@ function UI.Build(frame)
         end)
         r:SetScript("OnEnter", function(s)
             s.hl:Show()
-            if not s.data then return end
+            if not s.data or s.data.head then return end
             GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
             GameTooltip:SetItemByID(s.data.id)
             GameTooltip:Show()
@@ -650,6 +749,12 @@ function UI.Build(frame)
     d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -4)
     d.text = S.Text(body, 11, T.text)
     d.text:SetJustifyV("TOP")
+    -- Summary / Bank log (only while no item is picked)
+    d.view = S.Dropdown(body, 100, 22, function()
+        return { { "summary", "Summary" }, { "log", "Bank log" } }
+    end, function() return state.view end, function(v) state.view = v; Paint() end)
+    d.view:SetPoint("TOPRIGHT", -8, -8)
+    d.view:Hide()
     d.text:SetWordWrap(true)
     if d.text.SetSpacing then d.text:SetSpacing(3) end
     -- Request a craft: opens the Crafting tab on the recipe (amount + delivery live there)

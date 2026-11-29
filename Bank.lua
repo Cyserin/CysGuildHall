@@ -8,6 +8,9 @@
 --   g.gb.tabs[tab] = { rev, by, n = tab name, i = icon, s = slots used, items = { [itemID] = count } }
 --   g.gb.money     = { rev, by, c = copper }
 --   g.gb.log       = { { r = rev, tab, by, d = { [itemID] = +/-count } }, ... } newest first (local only)
+--   g.gb.blog[tab] = { r = read time, by, e = { { k = kind, who, id, c, a, b, t = time } } } the game's
+--                    own bank log (tab 0 = money log); local only, never shared, since the game
+--                    only shows each tab's log to members who can see that tab
 -- Message: "K~tab~rev~i~n~body" (tab 0 = gold, body = copper; else "name^icon^by^id:count.id:count^slots")
 -- (1.3.3 added "^slots" at the end; older versions read it as part of the item list and skip it)
 -- Hello: "*=1" (we understand K) and "*<tab>=<rev>" per tab we hold.
@@ -237,6 +240,89 @@ C_Timer.NewTicker(30, function()
 end)
 
 --------------------------------------------------------------------------------
+-- The game's guild bank log (who put in / took out what). Read while at the bank,
+-- kept locally so it can be looked at later.
+--------------------------------------------------------------------------------
+local LOG_API = GetGuildBankTransaction and GetNumGuildBankTransactions and QueryGuildBankLog and true or false
+local MONEY_LOG = (MAX_GUILDBANK_TABS or MAX_TABS) + 1
+
+function B.HasLogAPI() return LOG_API end
+
+-- { tab, e } per entry, newest first; tab = 0 for gold (only tabs in "only", when given)
+function B.BankLog(only)
+    local gb = B.Data()
+    local out = {}
+    for tab, L in pairs(gb and gb.blog or {}) do
+        if not only or only == tab then
+            for i, e in ipairs(L.e or {}) do out[#out + 1] = { tab = tab, e = e, i = i } end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.e.t ~= b.e.t then return a.e.t > b.e.t end
+        if a.tab ~= b.tab then return a.tab < b.tab end
+        return a.i > b.i
+    end)
+    return out
+end
+
+-- newest log read: time and who
+function B.LogRead()
+    local gb = B.Data()
+    local r, by
+    for _, L in pairs(gb and gb.blog or {}) do
+        if L.r and (not r or L.r > r) then r, by = L.r, L.by end
+    end
+    return r, by
+end
+
+local function When(now, y, mo, d, h)
+    return now - ((((y or 0) * 12 + (mo or 0)) * 30 + (d or 0)) * 24 + (h or 0)) * 3600
+end
+
+local function ReadLogs()
+    if not LOG_API then return end
+    local gb = Store()
+    if not gb then return end
+    gb.blog = gb.blog or {}
+    local now, me = GetServerTime(), GH.Me()
+    local tabs = math.min(GetNumGuildBankTabs() or 0, MAX_TABS)
+    local any = false
+    for tab = 1, tabs do
+        local _, _, viewable = GetGuildBankTabInfo(tab)
+        local n = viewable and GetNumGuildBankTransactions(tab) or 0
+        if n > 0 then
+            local e = {}
+            for i = 1, n do
+                local kind, who, link, count, a, b, y, mo, d, h = GetGuildBankTransaction(tab, i)
+                local id = link and tonumber(link:match("|Hitem:(%d+)"))
+                if kind then
+                    e[#e + 1] = { k = kind, who = who, id = id, c = count, a = a, b = b, t = When(now, y, mo, d, h) }
+                end
+            end
+            gb.blog[tab] = { r = now, by = me, e = e }
+            any = true
+        end
+    end
+    if GetNumGuildBankMoneyTransactions and GetGuildBankMoneyTransaction then
+        local n = GetNumGuildBankMoneyTransactions() or 0
+        if n > 0 then
+            local e = {}
+            for i = 1, n do
+                local kind, who, amount, y, mo, d, h = GetGuildBankMoneyTransaction(i)
+                if kind then e[#e + 1] = { k = kind, who = who, c = amount, t = When(now, y, mo, d, h) } end
+            end
+            gb.blog[0] = { r = now, by = me, e = e }
+            any = true
+        end
+    end
+    -- tabs the bank no longer has
+    for tab in pairs(gb.blog) do
+        if tab > tabs then gb.blog[tab] = nil end
+    end
+    if any then GH.Fire("GBANK") end
+end
+
+--------------------------------------------------------------------------------
 -- Reading the bank
 --------------------------------------------------------------------------------
 local bankOpen, scanTimer
@@ -329,7 +415,15 @@ local function QueryTabs()
         C_Timer.After(0.3 * tab, function()
             if not bankOpen then return end
             local _, _, viewable = GetGuildBankTabInfo(tab)
-            if viewable then QueryGuildBankTab(tab) end
+            if viewable then
+                QueryGuildBankTab(tab)
+                if LOG_API then QueryGuildBankLog(tab) end
+            end
+        end)
+    end
+    if LOG_API then
+        C_Timer.After(0.3 * (tabs + 1), function()
+            if bankOpen then QueryGuildBankLog(MONEY_LOG) end
         end)
     end
 end
@@ -381,3 +475,10 @@ GH.On("GUILDBANKBAGSLOTS_CHANGED", function()
 end)
 GH.On("GUILDBANK_UPDATE_MONEY", ScanSoon)
 GH.On("GUILDBANK_UPDATE_TABS", ScanSoon)
+
+local logTimer
+GH.On("GUILDBANKLOG_UPDATE", function()
+    if not bankOpen and not AtBank() then return end
+    if logTimer then logTimer:Cancel() end
+    logTimer = C_Timer.NewTimer(1, function() logTimer = nil; ReadLogs() end)
+end)
