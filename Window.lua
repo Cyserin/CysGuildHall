@@ -457,27 +457,56 @@ function I.Learners(recipeID)
     return SortCrafters(knows), SortCrafters(learn), pid
 end
 
--- Reagent -> guild-known recipes that use it
+-- Reagent -> recipes that use it: known in the guild, and from the shared full lists that
+-- nobody has learned yet (BoP left out, like everywhere else). Only recipes whose reagents are
+-- cached count; a few uncached ones are read from the game per rebuild.
 local byReagent, reagentDirty = {}, true
+local RESOLVE_PER_BUILD = 150
 GH.Listen("DATA", function() reagentDirty = true end)
 GH.Listen("INDEX", function() reagentDirty = true end)
 GH.Listen("GUILD", function() reagentDirty = true end)
+GH.Listen("NAMES", function() reagentDirty = true end)
 
+-- returns known, notLearned (lists of recipe IDs; either may be nil)
 function I.RecipesUsing(itemID)
     I.Build()
     if reagentDirty then
         reagentDirty = false
         wipe(byReagent)
-        for rid in pairs(byRecipe) do
+        local budget, more = RESOLVE_PER_BUILD, false
+        local function Add(rid, known)
             local c = GH.db.recipes[rid]
+            if (not c or not c.r) and GH.Prof.Resolve then
+                if budget > 0 then
+                    budget = budget - 1
+                    local ok, r = pcall(GH.Prof.Resolve, rid, c ~= nil)
+                    c = ok and r or c
+                else
+                    more = true
+                end
+            end
             for _, rg in ipairs(c and c.r or {}) do
-                local l = byReagent[rg[1]]
-                if not l then l = {}; byReagent[rg[1]] = l end
+                local e = byReagent[rg[1]]
+                if not e then e = { known = {}, gap = {} }; byReagent[rg[1]] = e end
+                local l = known and e.known or e.gap
                 l[#l + 1] = rid
             end
         end
+        for rid in pairs(byRecipe) do Add(rid, true) end
+        local seen = {}
+        for _, list in pairs(GH.db.allRecipes) do
+            for _, rid in ipairs(list) do
+                if not seen[rid] and not byRecipe[rid] and not I.IsBoP(rid) then
+                    seen[rid] = true
+                    Add(rid, false)
+                end
+            end
+        end
+        if more then C_Timer.After(2, function() reagentDirty = true; GH.Fire("INDEX") end) end
     end
-    return byReagent[itemID]
+    local e = byReagent[itemID]
+    if not e then return nil end
+    return (#e.known > 0 and e.known or nil), (#e.gap > 0 and e.gap or nil)
 end
 
 --------------------------------------------------------------------------------

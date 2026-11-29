@@ -16,7 +16,7 @@ WN.ENTRIES = {
             "Bank tab: a Type dropdown (Trade Goods, Recipe, Consumable...) to filter the list, and Type in the Sort dropdown.",
             "Bank summary: Recent changes shows what went in or out of the guild bank (\"+12 Undermine Clam Chowder\"), newest first. It fills in from the next time the bank is read.",
             "Bank tab: recipe items are tagged Known, Learnable or Unlearned, and crafting reagents are tagged Reagent. Pick a recipe item to see who knows it and who in the guild could learn it.",
-            "Bank tab: pick a reagent to see which guild recipes use it, or pick something a guildmate can make and click Request a craft.",
+            "Bank tab: pick a reagent to see which guild recipes use it (and which recipes nobody has learned yet), or pick something a guildmate can make and click Request a craft.",
         },
         improved = {
             "Bank list: with one tab in view, the last column shows the item's type (Cloth, Leather...) instead of the tab name on every line. Item icons have a quality-colored edge.",

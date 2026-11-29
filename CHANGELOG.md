@@ -7,8 +7,8 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Bank list: the third column shows the tab only when several tabs are in view (All tabs and more than one tab); otherwise it shows the item's type (Cloth, Leather, Food & Drink...). Item icons get a quality-colored edge (green and up).
 - Bank summary: each tab shows its slots used ("5/98 slots", orange at 80% full, red at 95%), and a new **Recent changes** list shows what went in or out ("+12 Undermine Clam Chowder · Tab 1 · 2 h ago"), up to 8 lines, newest first. Changes are collected from the next read on.
 - Shared tabs now carry the slots used (added at the end of message K; older versions ignore it).
-- Bank <-> crafting: list lines get a small tag. Recipe items show **Known** (someone in the guild knows it), **Learnable** (a member with that profession hasn't learned it) or **Unlearned** (nobody has that profession); items used by guild recipes show **Reagent**.
-- Bank item detail: recipe items show what they teach, who already knows it, and who could learn it (with their skill). Reagents show "Used in N guild recipes" and the first few by name.
+- Bank <-> crafting: list lines get a small tag. Recipe items show **Known** (someone in the guild knows it), **Learnable** (a member with that profession hasn't learned it) or **Unlearned** (nobody has that profession); items used by recipes the guild knows (or recipes on the shared lists nobody has learned yet) show **Reagent**.
+- Bank item detail: recipe items show what they teach, who already knows it, and who could learn it (with their skill). Reagents show "Used in N guild recipes" and, separately, the recipes nobody has learned yet that use them.
 - Bank item detail: **Request a craft** button for anything a guildmate can make. It opens the item on the Crafting tab, where you pick the amount and delivery.
 
 ## 1.3.2

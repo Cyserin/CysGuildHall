@@ -118,8 +118,8 @@ local function Craft(id, name)
             if #learners > 0 then kind = "learn" end
         end
     else
-        local using = I.RecipesUsing(id)
-        if using and #using > 0 then kind, ids = "reagent", using end
+        local known, gap = I.RecipesUsing(id)
+        if known or gap then kind, ids = "reagent", { known = known or {}, gap = gap or {} } end
     end
     craftCache[id] = kind and { kind, ids } or false
     return kind, ids
@@ -380,19 +380,35 @@ local function PaintDetail()
             end
         end
     elseif kind == "reagent" then
-        local names, seen = {}, {}
-        for _, rid in ipairs(ids) do
-            local n = GH.Index.RecipeName(rid)
-            if not seen[n] then seen[n] = true; names[#names + 1] = n end
+        local function Names(list)
+            local names, seen = {}, {}
+            for _, rid in ipairs(list) do
+                local n = GH.Index.RecipeName(rid)
+                if not seen[n] then seen[n] = true; names[#names + 1] = n end
+            end
+            table.sort(names)
+            return names
         end
-        table.sort(names)
+        local function Line(names, hex)
+            local shown = {}
+            for i = 1, math.min(6, #names) do shown[i] = names[i] end
+            local t = "|cff" .. hex .. table.concat(shown, ", ") .. "|r"
+            if #names > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#names - 6) end
+            return t
+        end
+        local known, gap = Names(ids.known), Names(ids.gap)
         lines[#lines + 1] = " "
-        lines[#lines + 1] = Head(("Used in %d guild %s"):format(#names, #names == 1 and "recipe" or "recipes"))
-        local shown = {}
-        for i = 1, math.min(6, #names) do shown[i] = names[i] end
-        local t = "|cffd6c49e" .. table.concat(shown, ", ") .. "|r"
-        if #names > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#names - 6) end
-        lines[#lines + 1] = t
+        if #known > 0 then
+            lines[#lines + 1] = Head(("Used in %d guild %s"):format(#known, #known == 1 and "recipe" or "recipes"))
+            lines[#lines + 1] = Line(known, "d6c49e")
+        else
+            lines[#lines + 1] = Head("Used in guild recipes")
+            lines[#lines + 1] = "|cff8a8a8aNo recipe anyone in the guild knows uses it yet.|r"
+        end
+        if #gap > 0 then
+            lines[#lines + 1] = ("|cffffa040Also in %d %s nobody has learned:|r"):format(#gap, #gap == 1 and "recipe" or "recipes")
+            lines[#lines + 1] = Line(gap, "8a8a8a")
+        end
     end
     lines[#lines + 1] = " "
     lines[#lines + 1] = "|cff8a8a8aShift-click a line to link the item in chat. Click it again to go back to the bank summary.|r"
