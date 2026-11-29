@@ -2204,8 +2204,8 @@ function PaintCrafter()
         end
     end
     for j = i + 1, CR_LINES do p.lines[j]:Hide(); p.lines[j].pid = nil end
-    p.foot:SetText(i > CR_LINES and ("+%d more not shown.  "):format(i - CR_LINES) or "")
-    p.foot:SetText(p.foot:GetText() .. "Click a profession to browse its crafts. Skill is from their last profession window read.")
+    local more = i > CR_LINES and ("+%d more not shown.  "):format(i - CR_LINES) or ""
+    p.foot:SetText(more .. "Click a profession to browse its crafts. Skill is from their last profession window read.")
     p:Show()
     return true
 end
