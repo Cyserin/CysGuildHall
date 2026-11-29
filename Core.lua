@@ -506,7 +506,17 @@ end
 --------------------------------------------------------------------------------
 function GH.IsOfficerKey(key) return type(key) == "string" and key:sub(1, 2) == "OL" end
 
-function GH.IsOfficer() return CanEditOfficerNote and CanEditOfficerNote() and true or false end
+-- Can we edit officer notes? Forever's modern client moved this to C_GuildInfo; the Guild
+-- Master always can.
+function GH.IsOfficer()
+    local api = (C_GuildInfo and C_GuildInfo.CanEditOfficerNote) or CanEditOfficerNote
+    if api then
+        local ok, yes = pcall(api)
+        if ok and yes then return true end
+    end
+    if IsGuildLeader and IsGuildLeader() then return true end
+    return false
+end
 
 -- Can this guild member edit officer notes (by their rank)? Guild Master always; else the
 -- rank's "Edit Officer Note" permission (flag 12). Unknown member = no. If the client gives

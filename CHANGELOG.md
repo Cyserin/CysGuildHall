@@ -15,6 +15,7 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Bank log is **shared** with the guild like the stock (new message J, hello "*L=1"; older versions ignore it). Each tab's log keeps its own read, newest wins; a read that changed nothing isn't re-sent.
 - Bank summary: **Recent changes** shows the net change per item and tab, so something taken out and put back (-1 then +1) drops out.
 - Bank tab: **Export** button (bottom of the summary, with no item picked) opens a copy box with the stock in view (follows the Tab, Type and search), formatted for Discord. Layout dropdown: By tab / One list (totals). Shows the character count and warns past Discord's 2000 per message.
+- Fixed: the officer "Alt of" row on the Roster never showed on WoW Forever (the game moved its officer-note check); the Guild Master always counts as an officer.
 - Officer alt links now name the officer who set them, and other members drop a link unless that player's guild rank can edit officer notes (older versions' links, which carry no name, are still taken).
 
 ## 1.3.2
