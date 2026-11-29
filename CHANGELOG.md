@@ -9,6 +9,7 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Item tooltips: "Guild bank: N" line (follows the tooltip switch); adds "(N days ago)" once the read is a day old.
 - How old the data is: a line under the Bank list ("Bank data updated 20 min ago by Name", plus the oldest tab when tabs differ by an hour or more, and "open the guild bank to refresh" after a day). Ages turn orange after a day and red after a week, also on the tab summary and the item detail ("as of ...").
 - `/guildhall bank`.
+- **Update pop-up**: when a guildmate runs a newer version, a box shows "your version > new version" with how to update (CurseForge app, then restart WoW). Also checked at login from versions seen before; once per session, waits until combat ends.
 
 ## 1.2.0
 - **Visual overhaul**: darker, crisper windows with a soft drop shadow, a black outer edge and a fine gold inner edge; title bars carry the Guild Hall seal and a gold hairline that fades at both ends.

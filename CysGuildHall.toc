@@ -27,3 +27,4 @@ BankPanel.lua
 Buttons.lua
 Welcome.lua
 WhatsNew.lua
+Update.lua

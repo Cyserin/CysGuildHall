@@ -16,6 +16,7 @@ WN.ENTRIES = {
             "Guild bank stock: a new Bank tab lists everything in the guild bank, with counts, the tab each item is in, and the bank's gold. Tab and Sort dropdowns, plus search. Pick an item to see it per tab and who in the guild can craft it.",
             "Whenever someone running Guild Hall opens the guild bank, the tabs they can see are shared with the whole guild, so you never have to visit the bank to check. Tabs they can't see keep the last read.",
             "Reagents on the Crafting tab show the guild bank count (GB) next to yours, and the status line says when the bank has enough of what you are missing.",
+            "Update reminder: when a guildmate runs a newer Guild Hall, a box pops up showing your version > the new one and how to update.",
             "You can always see how fresh it is: a line under the Bank list says when the bank was last read and by whom. Ages turn orange after a day and red after a week.",
             "Item tooltips show \"Guild bank: N\" when the bank holds some (with how many days old once it's a day or more). /guildhall bank opens the tab.",
         },

@@ -257,6 +257,7 @@ local function SeenVersion(name, ver)
     if ver and GH.VersionNewer(ver, GH.version) and (not toldNewer or GH.VersionNewer(ver, toldNewer)) then
         toldNewer = ver
         GH.Print(("a newer version is out (%s, you have %s). Update from CurseForge when you can."):format(ver, tostring(GH.version)))
+        GH.Fire("NEWER", ver)
     end
     GH.Fire("VERSIONS")
 end
