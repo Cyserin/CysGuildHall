@@ -9,6 +9,7 @@ name: Release
 # To redo a release by hand: Actions > Release > Run workflow > Tags > pick the tag.
 #
 # Needs the repository secret CF_API_KEY (CurseForge > My API Tokens).
+# Optional secret DISCORD_WEBHOOK: posts the release notes to Discord (skipped if not set).
 
 on:
   push:
@@ -52,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -75,10 +77,9 @@ jobs:
           GITHUB_OAUTH: ${{ github.token }}
         with:
           args: -g forever -n "{package-name}-{project-version}:Cys's Guild Hall {project-version}"
-                - name: Post to Discord
+
+      - name: Post to Discord
         if: env.DISCORD_WEBHOOK != ''
-        env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
           tag="$GITHUB_REF_NAME"
           tail -n +2 RELEASE_NOTES.md | sed '/./,$!d' | head -c 3800 > discord.md
