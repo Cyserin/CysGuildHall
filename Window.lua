@@ -600,7 +600,7 @@ end
 -- Crafters tab: every profession with its characters, best skill first.
 -- { kind = "crprof", pid, name, count } then { kind = "crafter", name, s, m, pid, online, chars?, altOf? }
 -- pidF = one profession only; q = matches the player or the profession name
-function I.CrafterList(pidF, q)
+function I.CrafterList(pidF, q, fold)
     local g = GH.Guild()
     if not g then return {} end
     q = q and q:lower() or ""
@@ -628,8 +628,11 @@ function I.CrafterList(pidF, q)
             if a.online ~= b.online then return a.online end
             return a.name < b.name
         end)
-        out[#out + 1] = { kind = "crprof", pid = pid, name = GH.ProfName(pid), count = #l }
-        for _, c in ipairs(l) do c.kind = "crafter"; out[#out + 1] = c end
+        local folded = fold and fold[pid] and true or false
+        out[#out + 1] = { kind = "crprof", pid = pid, name = GH.ProfName(pid), count = #l, folded = folded }
+        if not folded then
+            for _, c in ipairs(l) do c.kind = "crafter"; out[#out + 1] = c end
+        end
     end
     return out
 end
@@ -945,7 +948,8 @@ local function Rebuild()
             local _, has = I.CrafterProfs()
             if not has[pf] then pf = nil; GH.db.settings.crProf = nil end
         end
-        list = I.CrafterList(pf, state.query)
+        -- folded professions stay folded, except while searching
+        list = I.CrafterList(pf, state.query, state.query == "" and GH.db.settings.crFold or nil)
     elseif state.query ~= "" then
         -- typing always searches the whole guild (the profession / type you were in comes back when cleared)
         for _, r in ipairs(I.Search(state.query)) do list[#list + 1] = r end
@@ -1019,6 +1023,18 @@ local function ClickRow(row)
     elseif d.kind == "crafter" then
         state.crafter = d.name
         Paint()
+    elseif d.kind == "crprof" then
+        if state.query ~= "" then return end
+        GH.db.settings.crFold = GH.db.settings.crFold or {}
+        local fold = GH.db.settings.crFold
+        if IsShiftKeyDown() then
+            -- shift-click: fold or unfold every profession
+            local to = not d.folded
+            for _, pid in ipairs(I.CrafterProfs()) do fold[pid] = to or nil end
+        else
+            fold[d.pid] = (not d.folded) or nil
+        end
+        Rebuild()
     end
 end
 
@@ -1044,6 +1060,8 @@ function Paint()
             row:Show()
             row.icon:Hide()
             row.right:SetText("")
+            row.right:ClearAllPoints()
+            row.right:SetPoint("RIGHT", -4, 0)
             row.text:ClearAllPoints()
             row.text:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
             row.text:SetPoint("LEFT", 8, 0)
@@ -1051,21 +1069,44 @@ function Paint()
             local selected = (d.kind == "recipe" and d.id == state.selected and not state.req) or (d.kind == "req" and d.id == state.req)
                 or (d.kind == "crafter" and d.name == state.crafter)
             row.sel:SetShown(selected)
-            row:EnableMouse(d.kind ~= "header" and d.kind ~= "group" and d.kind ~= "gapnone" and d.kind ~= "gapwait" and d.kind ~= "crprof")
+            row:EnableMouse(d.kind ~= "header" and d.kind ~= "group" and d.kind ~= "gapnone" and d.kind ~= "gapwait")
+            row.band:Hide(); row.edge:Hide(); row.fold:Hide(); row.track:Hide(); row.bar:Hide()
+            S.SetFont(row.right, 10)
             if d.kind == "crprof" then
-                S.SetFont(row.text, 11)
+                row.band:Show(); row.edge:Show(); row.fold:Show()
+                row.fold:SetText(d.folded and "+" or "-")
+                S.SetFont(row.text, 12)
+                row.text:SetPoint("LEFT", 22, 0)
                 row.text:SetText(d.name:upper())
                 row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
+                S.SetFont(row.right, 11)
                 row.right:SetText(("%d %s"):format(d.count, d.count == 1 and "crafter" or "crafters"))
             elseif d.kind == "crafter" then
-                row.text:SetPoint("LEFT", 14, 0)
+                row.text:SetPoint("LEFT", 16, 1)
                 local extra = AltSuffix(d)
                 if d.chars and not d.altOf then extra = ("  |cff8a8a8a+%d alt%s|r"):format(#d.chars - 1, #d.chars > 2 and "s" or "") end
-                row.text:SetText(ColorName(d.name) .. extra)
+                local nm = GH.Short(d.name)
+                if d.online then
+                    local r, g, b = GH.ClassColor(d.name)
+                    nm = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), nm)
+                else
+                    nm = "|cffb4b4b4" .. nm .. "|r"
+                end
+                row.text:SetText(nm .. extra)
                 local full = d.m > 0 and d.s >= d.m
                 local skill = (full and "|cff4fd66b" or "|cfff5cb55") .. d.s .. "|r"
                 if d.m > 0 then skill = skill .. ("|cff8a8a8a / %d|r"):format(d.m) end
+                S.SetFont(row.right, 11)
+                row.right:SetPoint("RIGHT", -4, 1)
                 row.right:SetText(skill)
+                -- skill bar along the bottom of the line
+                if d.m > 0 then
+                    local w = row:GetWidth() - 20
+                    row.track:Show(); row.bar:Show()
+                    row.bar:SetWidth(math.max(1, w * math.min(1, d.s / d.m)))
+                    if full then row.bar:SetColorTexture(T.green[1], T.green[2], T.green[3], 0.8)
+                    else row.bar:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.65) end
+                end
             elseif d.kind == "header" then
                 S.SetFont(row.text, 11)
                 row.text:SetText(d.name:upper())
@@ -1491,6 +1532,7 @@ function SetTab(tab)
     frame.lvlBtn:SetShown(tab == "craft")
     frame.reqBtn:SetShown(tab == "requests")
     frame.crBtn:SetShown(tab == "crafters")
+    frame.guild:SetShown(tab == "craft" or tab == "crafters" or tab == "requests" or tab == "gaps")
     if tab ~= "crafters" and frame.crDetail then frame.crDetail:Hide() end
     local inset = 6
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
@@ -2229,8 +2271,6 @@ local function Build()
     local title = S.Text(header, 14, T.brand)
     title:SetPoint("LEFT", seal, "RIGHT", 6, 0)
     title:SetText("Cys's Guild Hall")
-    frame.guild = S.Text(header, 11, SOFT)
-    frame.guild:SetPoint("LEFT", title, "RIGHT", 10, -1)
     local close = S.Close(header)
     close:SetPoint("RIGHT", -4, 0)
     close:SetScript("OnClick", function() frame:Hide() end)
@@ -2279,10 +2319,6 @@ local function Build()
     frame.tabs.cal = tCal
     frame.tabs.roster = tRoster
     frame.tabs.bank = tBank
-    -- a long guild name stops before the tabs
-    frame.guild:SetPoint("RIGHT", tCraft, "LEFT", -8, 0)
-    frame.guild:SetJustifyH("LEFT")
-    frame.guild:SetWordWrap(false)
 
     -- search
     local search = S.EditBox(frame, LIST_W, 24)
@@ -2385,6 +2421,12 @@ local function Build()
     local listBox = S.Panel(frame, T.field)
     listBox:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -6)
     listBox:SetSize(LIST_W, ROWS * ROW_H + 4)
+    -- guild name under the list (the header has no room for it next to the tabs)
+    frame.guild = S.Text(frame, 12, T.brand)
+    frame.guild:SetPoint("TOPLEFT", listBox, "BOTTOMLEFT", 4, -12)
+    frame.guild:SetWidth(LIST_W - 8)
+    frame.guild:SetJustifyH("LEFT")
+    frame.guild:SetWordWrap(false)
     listBox:EnableMouseWheel(true)
     listBox:SetScript("OnMouseWheel", function(_, delta)
         local maxOff = math.max(0, #state.results - ROWS)
@@ -2412,12 +2454,40 @@ local function Build()
         row.right:SetPoint("RIGHT", -4, 0)
         row.text = S.Text(row, 12, T.text)
         row.text:SetWordWrap(false)
+        -- Crafters tab: profession header band + fold sign, skill bar under each crafter
+        row.band = S.Tex(row, "BACKGROUND", { T.brand[1], T.brand[2], T.brand[3], 0.09 })
+        row.band:SetAllPoints()
+        row.edge = S.Tex(row, "ARTWORK", { T.brand[1], T.brand[2], T.brand[3], 0.9 })
+        row.edge:SetPoint("TOPLEFT"); row.edge:SetPoint("BOTTOMLEFT"); row.edge:SetWidth(2)
+        row.fold = S.Text(row, 14, T.brand, "CENTER")
+        row.fold:SetPoint("LEFT", 6, 0)
+        row.fold:SetWidth(12)
+        row.track = S.Tex(row, "ARTWORK", { 1, 1, 1, 0.07 })
+        row.track:SetPoint("BOTTOMLEFT", 16, 2)
+        row.track:SetPoint("BOTTOMRIGHT", -4, 2)
+        row.track:SetHeight(2)
+        row.bar = S.Tex(row, "OVERLAY", T.brand)
+        row.bar:SetPoint("BOTTOMLEFT", 16, 2)
+        row.bar:SetHeight(2)
+        row.band:Hide(); row.edge:Hide(); row.fold:Hide(); row.track:Hide(); row.bar:Hide()
         row.listRow = true
         row:SetScript("OnClick", ClickRow)
         row:SetScript("OnEnter", function(r)
             r.hl:Show()
             local dd = r.data
             if dd and dd.kind == "crafter" then CrafterTip(r); return end
+            if dd and dd.kind == "crprof" then
+                GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+                GameTooltip:SetText(dd.name, 1, 1, 1)
+                if state.query ~= "" then
+                    GameTooltip:AddLine("Clear the search to fold professions.", SOFT[1], SOFT[2], SOFT[3], true)
+                else
+                    GameTooltip:AddLine(dd.folded and "Click to show its crafters." or "Click to hide its crafters.", 0.94, 0.76, 0.29)
+                    GameTooltip:AddLine("Shift-click to fold or unfold every profession.", SOFT[1], SOFT[2], SOFT[3], true)
+                end
+                GameTooltip:Show()
+                return
+            end
             local rid = dd and (dd.kind == "recipe" and dd.id or dd.kind == "req" and dd.rc)
             local c = rid and GH.db.recipes[rid]
             if c and c.o then ItemTip(r, c.o) end
@@ -2701,7 +2771,8 @@ local function Build()
     if GH.BankPanel then frame.gbank = GH.BankPanel.Build(frame) end
 
     frame:SetScript("OnShow", function()
-        frame.guild:SetText(GetGuildInfo("player") or "")
+        local gn = GetGuildInfo("player")
+        frame.guild:SetText(gn and ("<" .. gn .. ">") or "")
         if GH.NeedsRestart() and not frame.toldRestart then
             frame.toldRestart = true
             GH.Print("|cffff6060some new parts (like the Roster tab) are missing until you exit and restart World of Warcraft.|r")
