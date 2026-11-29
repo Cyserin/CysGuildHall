@@ -1533,6 +1533,9 @@ function SetTab(tab)
     frame.reqBtn:SetShown(tab == "requests")
     frame.crBtn:SetShown(tab == "crafters")
     frame.guild:SetShown(tab == "craft" or tab == "crafters" or tab == "requests" or tab == "gaps")
+    frame.crCollapse:SetShown(tab == "crafters")
+    frame.crExpand:SetShown(tab == "crafters")
+    frame.guild:SetWidth(tab == "crafters" and (LIST_W - 8 - 170) or (LIST_W - 8))
     if tab ~= "crafters" and frame.crDetail then frame.crDetail:Hide() end
     local inset = 6
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
@@ -2427,6 +2430,20 @@ local function Build()
     frame.guild:SetWidth(LIST_W - 8)
     frame.guild:SetJustifyH("LEFT")
     frame.guild:SetWordWrap(false)
+    -- Crafters: fold / unfold every profession (two buttons under the list, right side)
+    local function FoldAll(to)
+        GH.db.settings.crFold = GH.db.settings.crFold or {}
+        for _, pid in ipairs(I.CrafterProfs()) do GH.db.settings.crFold[pid] = to or nil end
+        state.offset = 0
+        Rebuild()
+    end
+    frame.crCollapse = S.Button(frame, 78, 20, "Collapse all")
+    frame.crCollapse:SetPoint("TOPRIGHT", listBox, "BOTTOMRIGHT", 0, -8)
+    frame.crCollapse:SetScript("OnClick", function() FoldAll(true) end)
+    frame.crExpand = S.Button(frame, 78, 20, "Expand all")
+    frame.crExpand:SetPoint("RIGHT", frame.crCollapse, "LEFT", -6, 0)
+    frame.crExpand:SetScript("OnClick", function() FoldAll(false) end)
+    frame.crCollapse:Hide(); frame.crExpand:Hide()
     listBox:EnableMouseWheel(true)
     listBox:SetScript("OnMouseWheel", function(_, delta)
         local maxOff = math.max(0, #state.results - ROWS)

@@ -6,7 +6,7 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - New **Crafters** tab (next to Crafting): every profession in the guild with its crafters and their skill ("245 / 300"), highest first. Maxed skill shows green. Alts fold under their main like on the Crafting tab ("+2 alts").
 - **Profession** dropdown next to the search box: All professions or just one. The search box finds a crafter or a profession by name.
 - Pick a crafter to see all their characters' professions with skill and how many recipes each knows, whether they're online, and a **Whisper** button. Click a profession there to browse it on the Crafting tab.
-- Crafters tab: click a profession header to fold or unfold it (remembered); shift-click folds or unfolds them all. Headers sit on a gold band, and each crafter has a thin skill bar under the line.
+- Crafters tab: click a profession header to fold or unfold it (remembered); shift-click folds or unfolds them all, or use the **Expand all** / **Collapse all** buttons under the list. Headers sit on a gold band, and each crafter has a thin skill bar under the line.
 - The guild name moved from the title bar (the tabs covered it) to under the list.
 
 ## 1.3.3
