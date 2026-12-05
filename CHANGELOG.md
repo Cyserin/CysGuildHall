@@ -2,6 +2,10 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.4.1
+- Fixed: a new character (or any character with a different last name) saw no crafters the first time. Guild data was saved per last name, because WoW Forever puts the last name where a realm would be. It's now saved once per guild and shared by all your characters; the separate copies from before are merged into one at the next login.
+- Fixed: when the guild name loaded late after login, the crafter list could stay empty until something else changed. It now fills in as soon as the guild is known.
+
 ## 1.4.0
 - New **Crafters** tab (next to Crafting): every profession in the guild with its crafters and their skill ("245 / 300"), highest first. Maxed skill shows green. Alts fold under their main like on the Crafting tab ("+2 alts").
 - **Profession** dropdown next to the search box: All professions or just one. The search box finds a crafter or a profession by name.

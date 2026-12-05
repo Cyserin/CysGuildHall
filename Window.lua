@@ -11,6 +11,7 @@ local I = {}
 GH.Index = I
 
 local dirty = true
+local builtKey      -- guild key the index was built for
 local byRecipe, byItem, profs = {}, {}, {}
 local mineKnown = {}   -- [recipeID] = profID: recipes this character knows
 local unresolved, tried = {}, {}
@@ -119,11 +120,15 @@ function Work()
 end
 
 function I.Build()
+    -- the guild name can arrive after login (new characters especially): rebuild once it does
+    local key = GH.GuildKey()
+    if key ~= builtKey then dirty = true end
     if not dirty then return end
-    dirty = false
     wipe(byRecipe); wipe(byItem); wipe(profs); wipe(mineKnown)
     local g = GH.Guild()
-    if not g or not GH.db then return end
+    if not g or not GH.db then return end -- stays dirty: try again next time
+    dirty = false
+    builtKey = key
     local me = GH.Me()
     for name, m in pairs(g.members) do
         for pid, p in pairs(m.profs or {}) do

@@ -106,30 +106,75 @@ function GH.Short(full)
     return n .. " " .. r
 end
 
--- Key for the guild we are in: "Realm-Guild Name", or nil when not in a guild
+-- Key for the guild we are in, or nil when not in a guild.
+-- On Forever the "realm" in a name is the character's last name, so keying by it (1.4.0 and
+-- older) gave every last name its own empty copy of the guild: a new character saw no crafters.
+-- The key is now the same for every character in the guild: "G-Faction-Guild Name".
 function GH.GuildKey()
     if not IsInGuild() then return nil end
     local gname = GetGuildInfo("player")
     if not gname or gname == "" then return nil end
-    return GH.MyRealm() .. "-" .. gname
+    local faction = UnitFactionGroup("player")
+    if not faction or faction == "" then return nil end
+    return "G-" .. faction .. "-" .. gname
+end
+
+-- Fold one saved guild table into another: members, requests and links keep the newer
+-- revision, anything else only fills in what the target lacks.
+local function MergeGuild(into, from)
+    for k, v in pairs(from) do
+        if into[k] == nil then
+            into[k] = v
+        elseif type(v) == "table" and type(into[k]) == "table" then
+            local dst = into[k]
+            for kk, vv in pairs(v) do
+                local cur = dst[kk]
+                if cur == nil then
+                    dst[kk] = vv
+                elseif (k == "members" or k == "requests" or k == "links") and type(vv) == "table" and type(cur) == "table"
+                    and (tonumber(vv.rev) or 0) > (tonumber(cur.rev) or 0) then
+                    dst[kk] = vv
+                end
+            end
+        end
+    end
+end
+
+-- Older saves: every "<last name or server>-<this guild>" table merges into the shared key once.
+local function MigrateGuild(key, gname)
+    local guilds, olds = GH.db.guilds, {}
+    for k, g in pairs(guilds) do
+        if k ~= key and type(k) == "string" and type(g) == "table" and k:sub(1, 2) ~= "G-"
+            and k:match("^[^%-]*%-(.+)$") == gname then
+            olds[#olds + 1] = k
+        end
+    end
+    if #olds == 0 then return nil end
+    -- start from the copy that knows the most members
+    local function Size(g) local n = 0; for _ in pairs(g.members or {}) do n = n + 1 end; return n end
+    table.sort(olds, function(a, b) return Size(guilds[a]) > Size(guilds[b]) end)
+    local g = guilds[key]
+    if not g then g = guilds[olds[1]]; table.remove(olds, 1) end
+    for _, k in ipairs(olds) do MergeGuild(g, guilds[k]) end
+    for k in pairs(guilds) do
+        if k ~= key and type(k) == "string" and k:sub(1, 2) ~= "G-" and k:match("^[^%-]*%-(.+)$") == gname then guilds[k] = nil end
+    end
+    g.members = g.members or {}
+    guilds[key] = g
+    return g
 end
 
 -- Saved data of the current guild (created on demand)
 function GH.Guild()
     local key = GH.GuildKey()
     if not key or not GH.db then return nil end
+    if not GH._migrated then
+        GH._migrated = true
+        local g = MigrateGuild(key, GetGuildInfo("player"))
+        if g then return g end
+    end
     local g = GH.db.guilds[key]
     if not g then
-        -- 0.1.x keyed guilds by GetNormalizedRealmName(): move that data over once
-        local old = GetNormalizedRealmName and GetNormalizedRealmName()
-        local gname = GetGuildInfo("player")
-        old = old and gname and (old .. "-" .. gname)
-        if old and old ~= key and GH.db.guilds[old] then
-            g = GH.db.guilds[old]
-            GH.db.guilds[old] = nil
-            GH.db.guilds[key] = g
-            return g
-        end
         g = { members = {} }
         GH.db.guilds[key] = g
     end

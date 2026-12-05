@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.4.1",
+        fixed = {
+            "A new character (or one with a different last name) now sees the guild's crafters right away. Guild data used to be saved per last name; it's now one copy per guild for all your characters, and older copies are merged at login.",
+            "The crafter list no longer stays empty when the guild name loads a little late after login.",
+        },
+    },
     { version = "1.3.3",
         added = {
             "Bank tab: a Type dropdown (Trade Goods, Recipe, Consumable...) to filter the list, and Type in the Sort dropdown.",
