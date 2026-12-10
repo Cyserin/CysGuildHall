@@ -1,0 +1,448 @@
+// -----------------------------------------------------------------------------
+// Cys's Guild Hall - Discord sign-up bot (Cloudflare Worker)
+//
+// Posts Guild Hall calendar events to a Discord channel with sign-up buttons
+// (Tank / Healer / DPS / Tentative / Can't come / Remove me / Change character),
+// Raid-Helper style. Sign-ups from Discord and from the game are merged into one
+// post. The Discord poster on your PC sends the game's side (POST /sync) and
+// fetches the Discord side for Guild Hall (GET /signups).
+//
+// Cloudflare settings (Worker > Settings):
+//   Variables and secrets:
+//     DISCORD_PUBLIC_KEY   (text)    Developer Portal > General Information > Public Key
+//     DISCORD_BOT_TOKEN    (secret)  Developer Portal > Bot > Reset Token
+//     CHANNEL_ID           (text)    the raid channel's ID
+//     SYNC_KEY             (secret)  any long random password; the same goes in the PC poster
+//     PING_ROLE_ID         (text, optional) role pinged when a new event is posted
+//     EMOJI                (text, optional) JSON: {"class":{"WARRIOR":"<:warrior:123>"},"role":{"T":"<:tank:456>"}}
+//   Bindings:
+//     D1 database bound as  DB
+// -----------------------------------------------------------------------------
+
+const API = "https://discord.com/api/v10";
+const GOLD = 0xd9a421;
+const GREY = 0x6b6b6b;
+const CLASS_ORDER = ["WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID"];
+const CLASS_NAME = { WARRIOR: "Warrior", PALADIN: "Paladin", HUNTER: "Hunter", ROGUE: "Rogue", PRIEST: "Priest",
+  SHAMAN: "Shaman", MAGE: "Mage", WARLOCK: "Warlock", DRUID: "Druid" };
+// the bot's own emoji (Developer Portal > Guild Hall > Emojis)
+const CLASS_EMOJI = {
+  WARRIOR: "<:Warrior:1580428530506928168>", PALADIN: "<:Paladin:1580428522613243924>",
+  HUNTER: "<:Hunter:1580428519849205904>", ROGUE: "<:Rogue:1580428525737869392>",
+  PRIEST: "<:Priest:1580428524244697108>", SHAMAN: "<:Shaman:1580428527482961920>",
+  MAGE: "<:Mage:1580428521233326110>", WARLOCK: "<:Warlock:1580428528925802506>",
+  DRUID: "<:Druid:1580428518230335528>",
+};
+const ROLE_EMOJI = {
+  T: "<:Tank:1580429029977235476>", H: "<:Healer:1580429028492447927>",
+  M: "<:DPS:1580429027032965150>", R: "<:Ranged:1580429562104512622>", none: "❔",
+};
+const ROLE_NAME = { T: "Tank", H: "Healer", M: "Melee", R: "Ranged" };
+// "D" (DPS) from older Guild Hall versions counts as Melee
+function normRole(r) { if (r === "D") return "M"; return ROLE_NAME[r] ? r : null; }
+const STATUS_TEXT = { going: "signed up", tentative: "tentative", out: "not coming", removed: "removed" };
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    try {
+      await init(env.DB);
+      if (req.method === "POST" && url.pathname === "/interactions") return await interactions(req, env, ctx);
+      if (url.pathname === "/sync" || url.pathname === "/signups") {
+        if (!env.SYNC_KEY || req.headers.get("Authorization") !== "Bearer " + String(env.SYNC_KEY).trim()) return new Response("no", { status: 401 });
+        if (req.method === "POST" && url.pathname === "/sync") return json(await sync(await req.json(), env));
+        if (req.method === "GET" && url.pathname === "/signups") return json(await allSignups(env));
+      }
+      if (url.pathname === "/") return new Response("Cys's Guild Hall sign-up bot is running.");
+      return new Response("not found", { status: 404 });
+    } catch (e) {
+      console.log("error", e && e.stack || e);
+      return new Response("error: " + (e && e.message || e), { status: 500 });
+    }
+  },
+};
+
+// -----------------------------------------------------------------------------
+// Storage (D1). Tables are made on first use.
+// -----------------------------------------------------------------------------
+let ready = false;
+async function init(db) {
+  if (ready) return;
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS events (key TEXT PRIMARY KEY, game TEXT, saved INTEGER, at INTEGER, msg TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS signups (key TEXT, user TEXT, char TEXT, class TEXT, role TEXT, status TEXT, t INTEGER, PRIMARY KEY (key, user))"),
+    db.prepare("CREATE TABLE IF NOT EXISTS users (user TEXT PRIMARY KEY, char TEXT, class TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)"),
+  ]);
+  ready = true;
+}
+
+async function getEvent(env, key) {
+  const row = await env.DB.prepare("SELECT * FROM events WHERE key = ?").bind(key).first();
+  if (!row) return null;
+  row.gameObj = JSON.parse(row.game || "{}");
+  return row;
+}
+
+async function getSignups(env, key) {
+  const r = await env.DB.prepare("SELECT * FROM signups WHERE key = ? ORDER BY t").bind(key).all();
+  return r.results || [];
+}
+
+async function getRoster(env) {
+  const row = await env.DB.prepare("SELECT v FROM kv WHERE k = 'roster'").first();
+  return row ? JSON.parse(row.v) : [];
+}
+
+// "cys", "Cys Valorguard", "cys-valorguard" -> roster entry
+function findChar(roster, text) {
+  const want = text.trim().replace(/-/g, " ").replace(/\s+/g, " ").toLowerCase();
+  if (!want) return null;
+  let hit = roster.find((p) => p.n.toLowerCase() === want);
+  if (hit) return hit;
+  const first = roster.filter((p) => p.n.toLowerCase().split(" ")[0] === want);
+  return first.length === 1 ? first[0] : null;
+}
+
+// -----------------------------------------------------------------------------
+// The post
+// -----------------------------------------------------------------------------
+function emojiSet(env) {
+  let extra = {};
+  try { extra = env.EMOJI ? JSON.parse(env.EMOJI) : {}; } catch (e) { extra = {}; }
+  return {
+    cls: Object.assign({}, CLASS_EMOJI, extra.class || {}),
+    role: Object.assign({}, ROLE_EMOJI, extra.role || {}),
+  };
+}
+
+// "<:tank:123>" -> { name: "tank", id: "123" };  "🛡️" -> { name: "🛡️" }
+function buttonEmoji(text) {
+  const m = /^<a?:(\w+):(\d+)>$/.exec(text || "");
+  return m ? { name: m[1], id: m[2] } : { name: text };
+}
+
+function safe(s) { return String(s || "").replace(/([*_~`|>\\])/g, "\\$1"); }
+function cut(s, n) { s = String(s || ""); return s.length <= n ? s : s.slice(0, n - 3) + "..."; }
+
+// game list + Discord sign-ups -> one list; the newer answer wins for a character in both
+function merge(game, signups, saved) {
+  const map = new Map();
+  const order = [];
+  for (const p of game.who || []) {
+    if (!p || !p.n) continue;
+    const k = p.n.toLowerCase();
+    map.set(k, { n: p.n, c: p.c, r: normRole(p.r), b: p.b, src: "game" });
+    order.push(k);
+  }
+  for (const s of signups) {
+    const k = s.char.toLowerCase();
+    const cur = map.get(k);
+    const disc = { n: s.char, c: s.class || (cur && cur.c), r: normRole(s.role) || (cur && cur.r), b: s.status, src: "discord" };
+    if (!cur) {
+      map.set(k, disc);
+      order.push(k);
+    } else if (s.t >= (saved || 0)) {
+      map.set(k, disc);
+    } else if (!cur.r && normRole(s.role)) {
+      cur.r = normRole(s.role);
+    }
+  }
+  return order.map((k) => map.get(k)).filter((p) => p.b !== "removed" && p.b !== "none");
+}
+
+function render(ev, signups, env) {
+  const g = ev.gameObj;
+  const E = emojiSet(env);
+  const now = Math.floor(Date.now() / 1000);
+  const who = merge(g, signups, ev.saved);
+  const going = who.filter((p) => p.b === "going");
+  const tent = who.filter((p) => p.b === "tentative");
+  const stand = who.filter((p) => p.b === "standby");
+  const out = who.filter((p) => p.b === "out");
+  const at = g.at;
+  const ci = (c) => (c && E.cls[c]) || E.role.none;
+  const ri = (r) => (r && E.role[r]) || E.role.none;
+
+  const lines = [];
+  if (g.cancelled) lines.push("**This event was cancelled.**", "");
+  if (g.desc) lines.push(g.desc, "");
+  const head = [];
+  if (g.by) head.push(`👑 **${safe(g.by)}**`);
+  head.push(`👥 **${going.length}** signed up`);
+  lines.push(head.join("   "));
+  lines.push(`📅 <t:${at}:D>   🕗 <t:${at}:t>   ⏳ <t:${at}:R>`, "");
+  // class totals of everyone going: "🤎 2 Warriors   💗 3 Paladins"
+  const classes = CLASS_ORDER.concat([...new Set(going.map((p) => p.c).filter((c) => c && !CLASS_ORDER.includes(c)))]);
+  const totals = [];
+  for (const c of classes) {
+    const n = going.filter((p) => p.c === c).length;
+    if (!n) continue;
+    const name = CLASS_NAME[c] || c;
+    totals.push(`${ci(c)} **${n}** ${n === 1 ? name : name + "s"}`);
+  }
+  if (totals.length) lines.push(totals.join("   "));
+
+  // one column per role, numbered in sign-up order
+  const num = new Map(going.map((p, i) => [p, i + 1]));
+  const row = (p) => `\`${num.get(p)}\` ${ci(p.c)} ${safe(p.n)}`;
+  const fields = [];
+  for (const [r, label] of [["T", "Tanks"], ["H", "Healers"], [null], ["M", "Melee"], ["R", "Ranged"], [null]]) {
+    if (!r) { fields.push({ name: "\u200b", value: "\u200b", inline: true }); continue; }
+    const list = going.filter((p) => p.r === r);
+    fields.push({ name: `${E.role[r]} ${label} (${list.length})`, inline: true,
+      value: list.length ? cut(list.map(row).join("\n"), 1024) : "-" });
+  }
+  const noRole = going.filter((p) => !ROLE_NAME[p.r]);
+  if (noRole.length) {
+    fields.push({ name: `${E.role.none} No role picked (${noRole.length})`, inline: false,
+      value: cut(noRole.map(row).join("\n"), 1024) });
+  }
+  for (const [label, list] of [["Tentative", tent], ["Standby", stand], ["Not coming", out]]) {
+    if (!list.length) continue;
+    fields.push({ name: `${label} (${list.length})`, inline: false,
+      value: cut(list.map((p) => `${ci(p.c)} ${safe(p.n)}`).join(", "), 1024) });
+  }
+  // a little plug
+  fields.push({ name: "​", inline: false,
+    value: "✨ Sign up, see who's coming and find your guild's crafters in game: get **[Cys's Guild Hall on CurseForge](https://www.curseforge.com/projects/1817389)**" });
+
+  const embed = {
+    author: { name: cut(g.guild ? `${g.guild} · ${g.kind || "Event"}` : (g.kind || "Event"), 256) },
+    title: cut(g.cancelled ? `~~${g.title}~~  (Cancelled)` : g.title, 256),
+    description: cut(lines.join("\n"), 4000),
+    color: g.cancelled ? GREY : GOLD,
+    fields,
+    footer: { text: "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Calendar" },
+    timestamp: new Date().toISOString(),
+  };
+  const closed = g.cancelled || at < now - 3600;
+  const key = ev.key;
+  const btn = (id, label, emoji, style) => {
+    const b = { type: 2, style, label, custom_id: `gh:${key}:${id}`, disabled: !!closed };
+    if (emoji) b.emoji = buttonEmoji(emoji);
+    return b;
+  };
+  const components = [
+    { type: 1, components: [
+      btn("T", "Tank", E.role.T, 2), btn("H", "Healer", E.role.H, 2), btn("M", "Melee", E.role.M, 2), btn("R", "Ranged", E.role.R, 2),
+    ] },
+    { type: 1, components: [
+      btn("tentative", "Tentative", null, 2), btn("out", "Can't come", null, 4),
+      btn("remove", "Remove me", null, 2), btn("char", "Change character", null, 2),
+    ] },
+  ];
+  const msg = { embeds: [embed], components, allowed_mentions: { parse: [] } };
+  // digits only: a pasted ID often carries a stray space or line break
+  const roleId = String(env.PING_ROLE_ID || "").replace(/\D/g, "");
+  if (roleId) {
+    msg.content = `<@&${roleId}>`;
+    msg.allowed_mentions = { roles: [roleId] };
+  }
+  return msg;
+}
+
+async function discord(env, method, path, body) {
+  for (let tryNo = 0; tryNo < 3; tryNo++) {
+    const res = await fetch(API + path, {
+      method,
+      headers: { Authorization: "Bot " + String(env.DISCORD_BOT_TOKEN || "").trim(), "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.status === 429 && tryNo < 2) {
+      const wait = Number((await res.json().catch(() => ({}))).retry_after || 1);
+      await new Promise((r) => setTimeout(r, Math.min(wait, 5) * 1000));
+      continue;
+    }
+    return res;
+  }
+}
+
+// post the event, or edit its post; a post deleted in Discord is posted again
+async function publish(env, ev) {
+  const msg = render(ev, await getSignups(env, ev.key), env);
+  const now = Math.floor(Date.now() / 1000);
+  // another request is posting this event right now (two syncs at once)
+  const pending = /^pending:(\d+)$/.exec(ev.msg || "");
+  if (pending && now - Number(pending[1]) < 60) return "skipped";
+  if (ev.msg && !pending) {
+    const res = await discord(env, "PATCH", `/channels/${channel(env)}/messages/${ev.msg}`, msg);
+    if (res.ok) return "updated";
+    if (res.status !== 404) throw new Error(`Discord said ${res.status}: ${await res.text()}`);
+  }
+  // claim the post first, so only one request makes it
+  const claim = `pending:${now}`;
+  const got = await env.DB.prepare("UPDATE events SET msg = ? WHERE key = ? AND msg IS ?").bind(claim, ev.key, ev.msg || null).run();
+  if (!got.meta || got.meta.changes !== 1) return "skipped";
+  const res = await discord(env, "POST", `/channels/${channel(env)}/messages`, msg);
+  if (!res.ok) {
+    await env.DB.prepare("UPDATE events SET msg = NULL WHERE key = ? AND msg = ?").bind(ev.key, claim).run();
+    throw new Error(`Discord said ${res.status}: ${await res.text()}`);
+  }
+  const made = await res.json();
+  await env.DB.prepare("UPDATE events SET msg = ? WHERE key = ?").bind(made.id, ev.key).run();
+  return "posted";
+}
+
+// -----------------------------------------------------------------------------
+// From the PC poster: the game's side of every marked event (and the guild roster)
+// -----------------------------------------------------------------------------
+async function sync(body, env) {
+  const now = Math.floor(Date.now() / 1000);
+  const saved = Number(body.saved) || now;
+  const result = { posted: [], updated: [], skipped: [], errors: [] };
+  if (Array.isArray(body.roster) && body.roster.length) {
+    const v = JSON.stringify(body.roster.filter((p) => p && p.n).map((p) => ({ n: p.n, c: p.c })));
+    const old = await env.DB.prepare("SELECT v FROM kv WHERE k = 'roster'").first();
+    if (!old || old.v !== v) await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES ('roster', ?)").bind(v).run();
+  }
+  for (const e of body.events || []) {
+    if (!e || !e.key || !e.at) continue;
+    const key = String(e.key);
+    const game = JSON.stringify({ title: e.title, kind: e.kind, at: e.at, desc: e.desc, by: e.by, guild: e.guild,
+      cancelled: !!e.cancelled, who: e.who || [] });
+    const old = await getEvent(env, key);
+    if (!old) {
+      // nothing new to start for cancelled or long-started events
+      if (e.cancelled || e.at < now - 3600) continue;
+      await env.DB.prepare("INSERT INTO events (key, game, saved, at, msg) VALUES (?, ?, ?, ?, NULL) ON CONFLICT (key) DO NOTHING").bind(key, game, saved, e.at).run();
+    } else if (old.game === game && old.msg) {
+      continue;
+    } else {
+      await env.DB.prepare("UPDATE events SET game = ?, saved = ?, at = ? WHERE key = ?").bind(game, saved, e.at, key).run();
+    }
+    try {
+      const done = await publish(env, await getEvent(env, key));
+      result[done].push(e.title);
+    } catch (err) {
+      result.errors.push(`${e.title}: ${err.message}`);
+    }
+  }
+  Object.assign(result, await allSignups(env));
+  return result;
+}
+
+// Discord sign-ups of events that haven't ended, for Guild Hall
+async function allSignups(env) {
+  const since = Math.floor(Date.now() / 1000) - 2 * 86400;
+  const r = await env.DB.prepare(
+    "SELECT s.key, s.char, s.class, s.role, s.status, s.t FROM signups s JOIN events e ON e.key = s.key WHERE e.at > ? ORDER BY s.t"
+  ).bind(since).all();
+  const events = {};
+  for (const s of r.results || []) {
+    (events[s.key] = events[s.key] || []).push({ n: s.char, c: s.class, r: s.role, b: s.status, t: s.t });
+  }
+  return { events };
+}
+
+// -----------------------------------------------------------------------------
+// Button clicks and the character pop-up
+// -----------------------------------------------------------------------------
+async function verify(req, env) {
+  const sig = req.headers.get("X-Signature-Ed25519");
+  const ts = req.headers.get("X-Signature-Timestamp");
+  const body = await req.text();
+  if (!sig || !ts || !env.DISCORD_PUBLIC_KEY) return null;
+  const hex = (h) => new Uint8Array(h.match(/../g).map((b) => parseInt(b, 16)));
+  let key;
+  try {
+    key = await crypto.subtle.importKey("raw", hex(String(env.DISCORD_PUBLIC_KEY).trim()), { name: "Ed25519" }, false, ["verify"]);
+  } catch (e) {
+    key = await crypto.subtle.importKey("raw", hex(String(env.DISCORD_PUBLIC_KEY).trim()), { name: "NODE-ED25519", namedCurve: "NODE-ED25519" }, false, ["verify"]);
+  }
+  const ok = await crypto.subtle.verify(key.algorithm, key, hex(sig), new TextEncoder().encode(ts + body));
+  return ok ? JSON.parse(body) : null;
+}
+
+function ephemeral(content) { return json({ type: 4, data: { content, flags: 64 } }); }
+
+function charModal(key, act, current) {
+  return json({ type: 9, data: {
+    custom_id: `ghm:${key}:${act}`,
+    title: "Which character?",
+    components: [{ type: 1, components: [{
+      type: 4, custom_id: "char", style: 1, label: "Your character name (as in game)",
+      min_length: 2, max_length: 40, required: true, placeholder: "Cys Valorguard", value: current || undefined,
+    }] }],
+  } });
+}
+
+async function followup(i, content) {
+  await fetch(`${API}/webhooks/${i.application_id}/${i.token}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, flags: 64 }),
+  });
+}
+
+async function apply(env, key, uid, user, act) {
+  const now = Math.floor(Date.now() / 1000);
+  let role = null, status;
+  if (act === "D") act = "M";  // buttons on posts made before the Melee / Ranged split
+  if (ROLE_NAME[act]) { role = act; status = "going"; }
+  else if (act === "tentative") status = "tentative";
+  else if (act === "out") status = "out";
+  else if (act === "remove") status = "removed";
+  else return null;
+  await env.DB.prepare(
+    `INSERT INTO signups (key, user, char, class, role, status, t) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (key, user) DO UPDATE SET char = excluded.char, class = excluded.class,
+       role = COALESCE(excluded.role, signups.role), status = excluded.status, t = excluded.t`
+  ).bind(key, uid, user.char, user.class || null, role, status, now).run();
+  if (status === "removed") return "You're off **{t}**.";
+  const r = await env.DB.prepare("SELECT role FROM signups WHERE key = ? AND user = ?").bind(key, uid).first();
+  const roleText = r && r.role ? ` (${ROLE_NAME[r.role]})` : "";
+  return `**${safe(user.char)}** is ${STATUS_TEXT[status]}${roleText} for **{t}**.`;
+}
+
+async function interactions(req, env, ctx) {
+  const i = await verify(req, env);
+  if (!i) return new Response("bad signature", { status: 401 });
+  if (i.type === 1) return json({ type: 1 });
+
+  const uid = (i.member && i.member.user && i.member.user.id) || (i.user && i.user.id);
+  const [prefix, key, act] = String((i.data && i.data.custom_id) || "").split(":");
+  const ev = key ? await getEvent(env, key) : null;
+  if (!ev) return ephemeral("This event isn't tracked anymore.");
+  const g = ev.gameObj;
+  const now = Math.floor(Date.now() / 1000);
+
+  // button
+  if (i.type === 3 && prefix === "gh") {
+    const user = await env.DB.prepare("SELECT * FROM users WHERE user = ?").bind(uid).first();
+    if (act === "char") return charModal(key, "none", user && user.char);
+    if (!user) return charModal(key, act);
+    if (g.cancelled) return ephemeral("This event was cancelled.");
+    if (g.at < now - 3600) return ephemeral("This event already started.");
+    const text = await apply(env, key, uid, user, act);
+    ctx.waitUntil(followup(i, (text || "Done.").replace("{t}", safe(g.title)) + "\nNot you? Use **Change character**."));
+    return json({ type: 7, data: render(ev, await getSignups(env, key), env) });
+  }
+
+  // character pop-up sent
+  if (i.type === 5 && prefix === "ghm") {
+    const typed = String(i.data.components[0].components[0].value || "").trim();
+    const hit = findChar(await getRoster(env), typed);
+    const user = { char: hit ? hit.n : typed.replace(/\s+/g, " "), class: hit ? hit.c : null };
+    await env.DB.prepare("INSERT OR REPLACE INTO users (user, char, class) VALUES (?, ?, ?)").bind(uid, user.char, user.class).run();
+    // carry the new character over to sign-ups that haven't happened yet
+    await env.DB.prepare(
+      "UPDATE signups SET char = ?, class = ? WHERE user = ? AND key IN (SELECT key FROM events WHERE at > ?)"
+    ).bind(user.char, user.class, uid, now - 3600).run();
+    let text = `Saved: you're **${safe(user.char)}**.`;
+    if (!hit) text += " I couldn't find that name in the guild roster, so no class icon. Check the spelling with **Change character**.";
+    if (act !== "none" && !g.cancelled && g.at >= now - 3600) {
+      const done = await apply(env, key, uid, user, act);
+      if (done) text += "\n" + done.replace("{t}", safe(g.title));
+    }
+    ctx.waitUntil(followup(i, text));
+    return json({ type: 7, data: render(ev, await getSignups(env, key), env) });
+  }
+  return ephemeral("Unknown button.");
+}
+
+function channel(env) { return String(env.CHANNEL_ID || "").replace(/\D/g, ""); }
+
+function json(obj) {
+  return new Response(JSON.stringify(obj), { headers: { "Content-Type": "application/json" } });
+}

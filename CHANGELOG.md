@@ -2,6 +2,18 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.5.0
+- New **Post to Discord** button on the Calendar tab (officers, upcoming events, next to Edit / Delete). It marks the event for Discord; click it again within 5 seconds to /reload and send it right away. Shift-click stops updating that event.
+- Marked events are posted to your Discord by the new **Guild Hall sign-up bot** (`DiscordPoster` folder on GitHub, not in the CurseForge download): a Cloudflare Worker (free) plus a small script on your PC. The post is Raid-Helper style: event, leader, date and countdown, a class count ("2 Warriors, 3 Paladins"), Tanks / Healers / Melee / Ranged columns with numbered sign-ups and class icons, a "No role picked" list, and Tentative / Standby / Not coming lists.
+- **Sign up from Discord**: the post has Tank, Healer, Melee, Ranged, Tentative, Can't come, Remove me and Change character buttons, and works even when your PC is off. The first click asks for your character name (class comes from the guild roster) and remembers it.
+- Discord and in-game sign-ups are merged into one post; the newer answer wins for someone in both.
+- Discord sign-ups show in Guild Hall's "Who is coming" list (status "Discord", "Discord: tentative", "Discord: can't come"), with their role. They're fetched by the PC script into `DiscordSignups.lua` and show after your next /reload or login.
+- The post updates when WoW saves (/reload, logout, exit). Every 5 minutes Guild Hall quietly re-reads the marked events (only while no calendar is open and out of combat), so the post is current even if nobody opened the Calendar tab.
+- Deleting a marked event from Guild Hall turns its Discord post into "Cancelled" and turns off its buttons.
+- The saved data now also carries the guild roster (name and class) for the bot.
+- Calendar roles: **DPS is split into Melee and Ranged** (Pick role dropdown, the role count strip and the Discord post). A DPS pick from before, or from guildmates on an older version, counts as Melee.
+- Needs a full game restart once (new file `DiscordSignups.lua`).
+
 ## 1.4.1
 - Fixed: a new character (or any character with a different last name) saw no crafters the first time. Guild data was saved per last name, because WoW Forever puts the last name where a realm would be. It's now saved once per guild and shared by all your characters; the separate copies from before are merged into one at the next login.
 - Fixed: when the guild name loaded late after login, the crafter list could stay empty until something else changed. It now fills in as soon as the guild is known.

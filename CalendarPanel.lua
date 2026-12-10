@@ -32,6 +32,8 @@ local STATUS = {
     [0] = { "Invited", "d6c49e", 5 }, [1] = { "Accepted", "4fd66b", 1 }, [2] = { "Declined", "ff6060", 4 },
     [3] = { "Confirmed", "4fd66b", 1 }, [4] = { "Out", "ff6060", 4 }, [5] = { "Standby", "ffd100", 3 },
     [6] = { "Signed up", "4fd66b", 1 }, [7] = { "Not signed up", "d6c49e", 5 }, [8] = { "Tentative", "ffd100", 2 },
+    -- sign-ups made in Discord (not in the game's calendar)
+    [101] = { "Discord", "7f8cff", 1 }, [102] = { "Discord: tentative", "ffd100", 2 }, [103] = { "Discord: can't come", "ff6060", 4 },
 }
 local BUCKETS = { "going", "tentative", "standby", "not going", "no answer" }
 
@@ -43,14 +45,20 @@ local ROLE_TEX = "Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES"
 local ROLE = {
     T = { "Tank", { 0, 19 / 64, 22 / 64, 41 / 64 }, 1 },
     H = { "Healer", { 20 / 64, 39 / 64, 1 / 64, 20 / 64 }, 2 },
-    D = { "DPS", { 20 / 64, 39 / 64, 22 / 64, 41 / 64 }, 3 },
+    M = { "Melee", { 20 / 64, 39 / 64, 22 / 64, 41 / 64 }, 3 },
+    R = { "Ranged", { 0.08, 0.92, 0.08, 0.92 }, 4, "Interface\\Icons\\Ability_Marksmanship" },
 }
+-- "D" (DPS) from 1.4 and older, or from guildmates still on it, counts as Melee
+local function NormRole(r)
+    if r == "D" then return "M" end
+    return ROLE[r or ""] and r or nil
+end
 local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"
 
 local function SetRoleIcon(tex, role)
     local r = role and ROLE[role]
     if r then
-        tex:SetTexture(ROLE_TEX)
+        tex:SetTexture(r[4] or ROLE_TEX)
         tex:SetTexCoord(unpack(r[2]))
         tex:Show()
     else
@@ -81,7 +89,7 @@ end
 local function RoleOf(key, name)
     local r = Roles(key)
     local e = r and name and r[name]
-    return e and e.r
+    return e and NormRole(e.r)
 end
 
 local function SetRole(key, name, role)
@@ -108,7 +116,7 @@ end
 local function AutoRole(key)
     if RoleOf(key, GH.Me()) then return end
     local last = GH.db.calLastRole and GH.db.calLastRole[GH.Me()]
-    if last then SetMyRole(key, last) end
+    if NormRole(last) then SetMyRole(key, NormRole(last)) end
 end
 
 local asked, answering = {}, {}
@@ -236,6 +244,158 @@ local function Selected()
     for _, e in ipairs(state.events) do if e.key == state.sel then return e end end
 end
 
+--------------------------------------------------------------------------------
+-- Discord: an officer picks "Post to Discord" on an event. Its sign-ups are kept in
+-- CysGuildHallDB.discord and written out as one JSON line at logout / reload. The
+-- Discord poster (DiscordPoster folder in the GitHub repo) reads that, posts the
+-- event to a channel and keeps the same post up to date.
+--------------------------------------------------------------------------------
+local BUCKET_KEY = { "going", "tentative", "standby", "out", "none" }
+
+local function Disc(make)
+    local db = GH.db
+    if not db then return nil end
+    if type(db.discord) ~= "table" then
+        if not make then return nil end
+        db.discord = {}
+    end
+    db.discord.ev = db.discord.ev or {}
+    return db.discord
+end
+
+local function Posted(key)
+    local d = Disc()
+    return (d and key and d.ev[key] ~= nil) and true or false
+end
+
+-- realm calendar time -> unix seconds (the server clock is unix; the calendar shows realm time)
+local function Unix(t)
+    local now = C_DateAndTime.GetCurrentCalendarTime()
+    local a = time({ year = t.year, month = t.month, day = t.monthDay, hour = t.hour, min = t.minute, sec = 0 })
+    local b = time({ year = now.year, month = now.month, day = now.monthDay, hour = now.hour, min = now.minute, sec = 0 })
+    local s = GetServerTime()
+    return s - s % 60 + (a - b)
+end
+
+-- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
+local DSTATUS = { going = 101, tentative = 102, out = 103 }
+local function DiscordFor(key)
+    local all = _G.CysGuildHall_DiscordSignups
+    return type(all) == "table" and key and type(all[key]) == "table" and all[key] or nil
+end
+
+local function ReadInvites(e)
+    local list = {}
+    local dc, seen = DiscordFor(e and e.key), {}
+    local byName = {}
+    for _, s in ipairs(dc or {}) do if s.n then byName[s.n:lower()] = s end end
+    for i = 1, C_Calendar.GetNumInvites() do
+        local inv = C_Calendar.EventGetInvite(i)
+        if inv and inv.name then
+            local s = STATUS[inv.inviteStatus]
+            local full = GH.Canon(inv.name) or inv.name
+            local role = e and RoleOf(e.key, full)
+            local d = byName[Who(inv.name):lower()]
+            if d then seen[d] = true end
+            if not role and d then role = NormRole(d.r) end
+            list[#list + 1] = { name = inv.name, full = full, lvl = inv.level, class = inv.classFilename, st = inv.inviteStatus,
+                b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 5 }
+        end
+    end
+    -- Discord sign-ups not in the game's list (yet)
+    for _, d in ipairs(dc or {}) do
+        local st = DSTATUS[d.b]
+        if st and d.n and not seen[d] then
+            local role = NormRole(d.r)
+            list[#list + 1] = { name = d.n, class = d.c, st = st, b = STATUS[st][3], role = role,
+                ro = role and ROLE[role][3] or 5, dc = true }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.b ~= b.b then return a.b < b.b end
+        if a.ro ~= b.ro then return a.ro < b.ro end
+        return a.name < b.name
+    end)
+    return list
+end
+
+-- copy an event's details and sign-ups into its Discord entry (only events marked for Discord)
+local function Snap(e, info, list)
+    local d = Disc()
+    local s = d and e and d.ev[e.key]
+    if not s or not info or not list then return end
+    s.title = e.title
+    s.kind = TYPES[e.type] or "Event"
+    s.at = Unix(e.t)
+    s.desc = info.description or ""
+    s.by = info.creator and Who(info.creator) or s.by
+    s.signup = e.it == SIGNUP
+    s.guild = GetGuildInfo("player") or s.guild
+    s.cancelled = nil
+    local who = {}
+    for _, p in ipairs(list) do
+        -- Discord sign-ups are the bot's own; only send the game's list
+        if not p.dc then who[#who + 1] = { n = Who(p.name), f = p.full, c = p.class, r = p.role, lvl = p.lvl,
+            b = BUCKET_KEY[p.b] or "none", st = STATUS[p.st] and STATUS[p.st][1] or nil } end
+    end
+    s.who = who
+    s.upd = GetServerTime()
+end
+
+-- JSON with no quote or backslash inside strings (those become \u escapes), so the line
+-- comes out of SavedVariables unchanged apart from the game's own \" escaping
+local function J(v)
+    local t = type(v)
+    if t == "string" then
+        return '"' .. (v:gsub('[%c"\\]', function(c) return ("\\u%04x"):format(c:byte()) end)) .. '"'
+    elseif t == "number" then
+        return ("%d"):format(math.floor(v))
+    elseif t == "boolean" then
+        return v and "true" or "false"
+    elseif t == "table" then
+        if #v > 0 or next(v) == nil then
+            local out = {}
+            for i = 1, #v do out[i] = J(v[i]) end
+            return "[" .. table.concat(out, ",") .. "]"
+        end
+        local keys, out = {}, {}
+        for k in pairs(v) do if type(k) == "string" then keys[#keys + 1] = k end end
+        table.sort(keys)
+        for _, k in ipairs(keys) do out[#out + 1] = J(k) .. ":" .. J(v[k]) end
+        return "{" .. table.concat(out, ",") .. "}"
+    end
+    return "null"
+end
+
+-- SavedVariables are written right after this
+GH.On("PLAYER_LOGOUT", function()
+    local d = Disc()
+    if not d then return end
+    local now, list = GetServerTime(), {}
+    for key, s in pairs(d.ev) do
+        if s.at and s.at < now - 2 * 86400 then
+            d.ev[key] = nil
+        elseif s.at then
+            local out = { key = key }
+            for k, v in pairs(s) do out[k] = v end
+            -- roles that came in after the last read
+            for _, p in ipairs(s.who or {}) do p.r = RoleOf(key, p.f) or p.r end
+            out.who = s.who or {}
+            list[#list + 1] = out
+        end
+    end
+    table.sort(list, function(a, b) return a.at < b.at end)
+    -- guild roster, so the Discord bot can match a typed character name and show its class
+    local roster = {}
+    if IsInGuild() and GetNumGuildMembers then
+        for i = 1, (GetNumGuildMembers()) do
+            local name, _, _, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)
+            if name then roster[#roster + 1] = { n = Who(name), c = class } end
+        end
+    end
+    d.posterJSON = J({ v = 1, saved = now, events = list, roster = roster })
+end)
+
 -- the game keeps one "open" event; actions act on it
 local function OpenSel()
     local e = Selected()
@@ -254,24 +414,12 @@ local function ReadOpen()
         -- another addon / the game's calendar opened a different event
         if not info or (e and info.title ~= e.title) then state.opened = nil; return end
         state.info = info
-        local list = {}
-        for i = 1, C_Calendar.GetNumInvites() do
-            local inv = C_Calendar.EventGetInvite(i)
-            if inv and inv.name then
-                local s = STATUS[inv.inviteStatus]
-                local full = GH.Canon(inv.name) or inv.name
-                local role = e and RoleOf(e.key, full)
-                list[#list + 1] = { name = inv.name, lvl = inv.level, class = inv.classFilename, st = inv.inviteStatus,
-                    b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 4 }
-            end
-        end
-        table.sort(list, function(a, b)
-            if a.b ~= b.b then return a.b < b.b end
-            if a.ro ~= b.ro then return a.ro < b.ro end
-            return a.name < b.name
-        end)
+        local list = ReadInvites(e)
         state.invites = list
-        if e then AskRoles(e.key) end
+        if e then
+            AskRoles(e.key)
+            Snap(e, info, list)
+        end
     end)
     if not ok then state.locked = true end
 end
@@ -451,12 +599,12 @@ local function PaintWho()
         return
     end
     local n = { 0, 0, 0, 0, 0 }
-    local roles, classes, order = { T = 0, H = 0, D = 0, ["?"] = 0 }, {}, {}
-    local roleWho, classWho = { T = {}, H = {}, D = {}, ["?"] = {} }, {}
+    local roles, classes, order = { T = 0, H = 0, M = 0, R = 0, ["?"] = 0 }, {}, {}
+    local roleWho, classWho = { T = {}, H = {}, M = {}, R = {}, ["?"] = {} }, {}
     for _, p in ipairs(list) do
         n[p.b] = n[p.b] + 1
         if p.b == 1 then
-            local r = p.role or "?"
+            local r = NormRole(p.role) or "?"
             roles[r] = roles[r] + 1
             table.insert(roleWho[r], p)
             if p.class then
@@ -473,7 +621,7 @@ local function PaintWho()
     -- makeup strip: going only
     local mk = d.mk
     local x = 0
-    for i, r in ipairs({ "T", "H", "D", "?" }) do
+    for i, r in ipairs({ "T", "H", "M", "R", "?" }) do
         local s = mk.roles[i]
         if roles[r] > 0 then
             if r == "?" then s.icon:Hide() else SetRoleIcon(s.icon, r) end
@@ -572,6 +720,18 @@ local function PaintDetail(e)
     local canEdit = ok and can and not e.past and true or false
     d.editBtn:SetShown(canEdit)
     d.delBtn:SetShown(canEdit)
+    -- Post to Discord (officers, upcoming sign-up / invite events)
+    local canDisc = GH.Prep.IAmOfficer() and e.ct ~= "GUILD_ANNOUNCEMENT" and not e.past
+    d.discBtn:SetShown(canDisc)
+    if canDisc then
+        d.discBtn:ClearAllPoints()
+        if canEdit then
+            d.discBtn:SetPoint("LEFT", d.delBtn, "RIGHT", 4, 0)
+        else
+            d.discBtn:SetPoint("TOPLEFT", d.whoBox, "BOTTOMLEFT", 0, -4)
+        end
+        if not d.discBtn.armed then d.discBtn:SetLabel(Posted(e.key) and "Update Discord" or "Post to Discord") end
+    end
     if e.ct == "GUILD_ANNOUNCEMENT" then
         d.you:SetText("")
     elseif e.past then
@@ -674,6 +834,9 @@ local function Delete(e)
     end)
     if not ok then Msg("The game would not delete it: " .. tostring(err), true); return end
     if state.edit == e.key then ExitEdit() end
+    -- its Discord post turns into "Cancelled" at the next reload / logout
+    local dc = Disc()
+    if dc and dc.ev[e.key] then dc.ev[e.key].cancelled = true end
     state.sel, state.tried, state.opened = nil, nil, nil
     Msg("Deleted " .. e.title .. ".")
     UI.PaintSoon(true)
@@ -684,7 +847,7 @@ UI.EnterEdit, UI.Delete = EnterEdit, Delete
 function UI.OnRole(text, sender)
     local key, role = text:match("^E~([^~]+)~(%a?)$")
     if not key or not sender then return end
-    SetRole(key, sender, ROLE[role] and role or nil)
+    SetRole(key, sender, NormRole(role))
     if state.opened == key then ReadOpen() end
     UI.PaintSoon()
 end
@@ -753,11 +916,64 @@ local function CheckReminders()
     end
     if panel and panel:IsShown() then Paint() end
 end
+--------------------------------------------------------------------------------
+-- Discord: every few minutes, quietly re-read the events marked for Discord so the
+-- post is current at the next reload / logout, even if nobody opened the Calendar tab.
+-- Only while no calendar (ours or the game's) is open, and never in combat.
+--------------------------------------------------------------------------------
+local BG_EVERY = 300
+local bg = { q = nil, cur = nil, last = -BG_EVERY }
+
+local function BgFree()
+    return not (panel and panel:IsShown()) and not (CalendarFrame and CalendarFrame:IsShown()) and not InCombatLockdown()
+end
+
+local function BgRead(e)
+    if not C_Calendar.IsEventOpen() then return end
+    pcall(function()
+        local info = C_Calendar.GetEventInfo()
+        if info and info.title == e.title then Snap(e, info, ReadInvites(e)) end
+    end)
+end
+
+local function BgNext()
+    bg.cur = nil
+    local e = bg.q and table.remove(bg.q, 1)
+    if not e or not BgFree() then bg.q = nil; return end
+    local ok, res = pcall(C_Calendar.OpenEvent, e.off, e.day, e.idx)
+    if not ok or res == false then return BgNext() end
+    bg.cur = e
+    AskRoles(e.key)
+    C_Timer.After(2.5, function()
+        if bg.cur ~= e then return end
+        if BgFree() then
+            BgRead(e)
+            pcall(C_Calendar.CloseEvent)
+        end
+        BgNext()
+    end)
+end
+
+local function BgRefresh(force)
+    local d = Disc()
+    if bg.q or bg.cur or not d or not next(d.ev) or not IsInGuild() or not BgFree() then return end
+    if not force and GetTime() - bg.last < BG_EVERY then return end
+    bg.last = GetTime()
+    Rescan()
+    local q = {}
+    for _, e in ipairs(state.events) do
+        if d.ev[e.key] and e.ct == "GUILD_EVENT" and not e.past then q[#q + 1] = e end
+    end
+    if #q > 0 then bg.q = q; BgNext() end
+end
+
 GH.On("PLAYER_LOGIN", function()
     C_Timer.After(15, function()
         pcall(C_Calendar.OpenCalendar)
         C_Timer.After(5, CheckReminders)
         C_Timer.NewTicker(60, CheckReminders)
+        C_Timer.After(15, function() BgRefresh(true) end)
+        C_Timer.NewTicker(60, function() BgRefresh() end)
     end)
 end)
 
@@ -805,6 +1021,8 @@ function UI.Build(frame)
     panel:SetScript("OnShow", function()
         Prune()
         pcall(C_Calendar.OpenCalendar)
+        -- open the picked event again (the Discord refresh may have opened another one)
+        state.tried = nil
         Rescan()
         Paint()
     end)
@@ -993,7 +1211,7 @@ function UI.Build(frame)
 
     -- your role for this event (top right)
     d.roleDrop = S.Dropdown(body, 84, 22, function()
-        return { { "T", "Tank" }, { "H", "Healer" }, { "D", "DPS" } }
+        return { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" } }
     end, function()
         local e = Selected()
         return e and RoleOf(e.key, GH.Me())
@@ -1041,9 +1259,9 @@ function UI.Build(frame)
         return s
     end
     mk.roles, mk.classes = {}, {}
-    for i = 1, 4 do mk.roles[i] = Slot() end
-    mk.roles[4].text:ClearAllPoints()
-    mk.roles[4].text:SetPoint("LEFT")
+    for i = 1, 5 do mk.roles[i] = Slot() end
+    mk.roles[5].text:ClearAllPoints()
+    mk.roles[5].text:SetPoint("LEFT")
     for i = 1, 10 do mk.classes[i] = Slot() end
     d.mk = mk
     local wb = S.Panel(body, T.bg)
@@ -1104,6 +1322,41 @@ function UI.Build(frame)
     Tip(d.delBtn, "Delete this event", "Click twice. It is removed from the guild calendar for everyone.")
     d.editBtn:Hide()
     d.delBtn:Hide()
+
+    -- Post to Discord: click marks the event, click again within 5 s reloads to send it
+    d.discBtn = S.Button(body, 112, 18, "Post to Discord")
+    d.discBtn:SetScript("OnClick", function(b)
+        local e = Selected()
+        if not e then return end
+        local dc = Disc(true)
+        if IsShiftKeyDown() then
+            b.armed = nil
+            if dc.ev[e.key] then
+                dc.ev[e.key] = nil
+                Msg(e.title .. " is no longer updated in Discord. The post stays; delete it there if you want it gone.")
+            end
+            Paint()
+            return
+        end
+        if b.armed then
+            b.armed = nil
+            ReloadUI()
+            return
+        end
+        dc.ev[e.key] = dc.ev[e.key] or {}
+        if state.opened == e.key and state.info and state.invites then Snap(e, state.info, state.invites) end
+        b.armed = true
+        b:SetLabel("|cff4fd66bReload to send|r")
+        Msg("Saved for Discord. It goes out at your next /reload or logout; click again to reload now.")
+        C_Timer.After(5, function()
+            if not b.armed then return end
+            b.armed = nil
+            Paint()
+        end)
+    end)
+    Tip(d.discBtn, "Post to Discord",
+        "Posts this event with everyone's sign-up, class and role to your Discord, and keeps that post up to date. Needs the Discord poster from the Guild Hall GitHub running on this PC. Updates go out each time you /reload or log out. Shift-click to stop updating it.")
+    d.discBtn:Hide()
 
     return panel
 end

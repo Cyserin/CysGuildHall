@@ -10,3 +10,5 @@ ignore:
   - .github
   - .gitattributes
   - .gitignore
+  - DiscordPoster
+  - DiscordSignups.lua

@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.5.0",
+        added = {
+            "Calendar: officers get a Post to Discord button on upcoming events. It posts the event to your Discord like a Raid-Helper sign-up, with everyone's class and role, and keeps it up to date each time you /reload or log out. Needs the Guild Hall sign-up bot from GitHub.",
+            "Guildmates can sign up right from that Discord post (Tank, Healer, Melee, Ranged, Tentative, Can't come). Those sign-ups show in Who is coming after your next /reload or login.",
+        },
+    },
     { version = "1.4.1",
         fixed = {
             "A new character (or one with a different last name) now sees the guild's crafters right away. Guild data used to be saved per last name; it's now one copy per guild for all your characters, and older copies are merged at login.",

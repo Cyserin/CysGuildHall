@@ -1,0 +1,66 @@
+# Cys's Guild Hall - Discord sign-up bot
+
+Posts Guild Hall calendar events to Discord, Raid-Helper style, with sign-up buttons. Sign-ups from Discord and from the game end up in one post, and Discord sign-ups show in Guild Hall's calendar.
+
+Two parts:
+
+- **The bot** (`worker.js`) runs free on Cloudflare Workers, so the buttons work 24/7, even with your PC off.
+- **The PC script** (`Start Discord Poster.bat`, Windows) sends the game's side to the bot when WoW saves, and brings Discord sign-ups back for Guild Hall.
+
+## 1. Make the Discord bot
+
+1. Go to https://discord.com/developers/applications > **New Application**. Name it (e.g. "Guild Hall"); that's the name people see on the post.
+2. **General Information**: copy the **Application ID** and the **Public Key**. Keep this tab open.
+3. **Bot**: click **Reset Token** and copy the token. Treat it like a password.
+4. Invite it to your server. Open this link with your Application ID in place of `APP_ID`:
+   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot&permissions=216064`
+   (View channel, send messages, embed links, read message history, mention roles.)
+5. In Discord, turn on Developer Mode (User Settings > Advanced). Right-click your raid channel > **Copy Channel ID**. If you want a ping on new events, right-click the role in Server Settings > Roles > **Copy Role ID**.
+
+## 2. Put the bot on Cloudflare
+
+1. Cloudflare dashboard > **Storage and Databases > D1** > **Create database**. Name it `guildhall`.
+2. **Workers and Pages > Create > Start with Hello World**. Name it `guildhall-bot` and deploy.
+3. Click **Edit code**, delete everything, paste all of `worker.js`, and click **Deploy**.
+4. Worker > **Settings > Bindings > Add > D1 database**. Variable name `DB`, database `guildhall`.
+5. Worker > **Settings > Variables and Secrets > Add**:
+   - `DISCORD_PUBLIC_KEY` (Text): the Public Key
+   - `DISCORD_BOT_TOKEN` (Secret): the bot token
+   - `CHANNEL_ID` (Text): the raid channel ID
+   - `SYNC_KEY` (Secret): make up a long password (20+ letters and numbers). The PC script needs the same one.
+   - `PING_ROLE_ID` (Text, optional): the role to ping on new events
+6. Copy the Worker's address from its overview page, like `https://guildhall-bot.yourname.workers.dev`. Open it in a browser: it should say "Cys's Guild Hall sign-up bot is running."
+
+## 3. Connect Discord to the bot
+
+Back in the Developer Portal > **General Information** > **Interactions Endpoint URL**, put your Worker address plus `/interactions`:
+`https://guildhall-bot.yourname.workers.dev/interactions`
+and click **Save Changes**. Discord tests it right away; if it saves, the buttons are connected.
+
+## 4. Start the PC script
+
+Double-click **Start Discord Poster.bat**. It asks for the Worker address and the `SYNC_KEY`. Leave the window open while you play (or run it after you log out).
+
+Settings live in `%APPDATA%\CysGuildHall\discord-config.json`. Run `Start Discord Poster.bat -Setup` to change them.
+
+## Using it
+
+- **Post an event:** in game, Guild Hall > Calendar > pick the event > **Post to Discord** (officers). Click it again within 5 seconds to reload and send it now.
+- **Sign up in Discord:** Tank / Healer / Melee / Ranged signs you up with that role; Tentative, Can't come and Remove me do what they say. The first click asks for your character name; it's matched to the guild roster for the class icon and remembered. **Change character** fixes it.
+- **Who wins:** someone who answers both in game and in Discord gets whichever answer is newer.
+- **In game:** Discord sign-ups show in "Who is coming" as "Discord" (or "Discord: tentative" / "Discord: can't come") after your next /reload or login. They don't go into the game's own calendar.
+- **Cancel:** deleting the event in Guild Hall marks the post Cancelled and turns off its buttons.
+
+## Your own class and role icons
+
+Default class icons are hearts in each class color. To use your server's emoji, add a Text variable `EMOJI` on the Worker:
+
+```json
+{"class":{"WARRIOR":"<:warrior:123456789012345678>"},"role":{"T":"<:tank:...>","H":"<:healer:...>","D":"<:dps:...>"}}
+```
+
+To get that text for an emoji, type `\:warrior:` in Discord and send it.
+
+## Free plan limits
+
+Cloudflare's free plan allows 100,000 requests a day and D1's free daily row limits, far more than one guild's sign-ups use.
