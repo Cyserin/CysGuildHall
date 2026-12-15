@@ -14,7 +14,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Craft from the window** when you know the recipe and carry the reagents (it opens your profession window first).
 - **Shopping list** for missing reagents: opens beside the auction house, click a line to search for it (`/guildhall shop`).
 - **Guild bank recipes**: opening the guild bank tells you which recipes in it nobody in the guild has learned (optionally in guild chat).
-- **Professions overview**: every guild profession with its number of crafters and best skill; click one to browse its recipes.
+- **Filter by profession, item type and specialization**. Crafters show their specialization (Armorsmith, Gnomish, Tribal...), and items only one specialization can make say so.
 - **Craft requests**: ask the guild to make something and pick how you want it (mail it to me, or meet to trade); a crafter claims it, marks the mats ready and done.
 - **Materials pop-up**: when a crafter claims your request you see each reagent as needed, (what you have) and what the crafter has, plus what is still short between you two (`/guildhall mats` reopens it).
 - **Recipes nobody has** (Crafting > Show): professions nobody in the guild has, and recipes nobody knows yet, for every profession anyone in the guild has (full recipe lists are shared, so you don't need the profession yourself). Each shows where to learn it: trainers and vendors visited (Waylaid supply quartermasters included) are marked automatically, boss / quest drops come from the Forever Dungeon Journal addon when you have it, and opening a recipe asks the guild for what a guildmate has read.
@@ -27,7 +27,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Guild news pop-ups**: a small note when a guildmate adds a profession or learns new recipes (click it to browse that profession).
 - **No Bind on Pickup items**: recipes that make BoP items are left out, since a guildmate can't hand them over.
 - **Guild crafters on item tooltips** (`/guildhall tooltip` to turn off).
-- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, and raid prep targets and claims.
+- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, and raid prep targets and claims.
 
 ## Getting started
 On your first login a welcome window walks you through setup:

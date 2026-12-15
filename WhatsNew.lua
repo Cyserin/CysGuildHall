@@ -11,6 +11,21 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.7.0",
+        added = {
+            "Specializations: see who is an Armorsmith, Weaponsmith, Gnomish engineer, Dragonscale leatherworker and so on, in blue next to their name. Items only one of them can make say so.",
+            "With Blacksmithing, Engineering or Leatherworking picked, a specialization dropdown shows just those items, or just those crafters. Guildmates show up once they run 1.7.0.",
+        },
+        improved = {
+            "New Crafting page: pick a profession and its items sit under folding categories (Plate Chest, Two-Handed Axes...). Up to my level leaves only what you can use.",
+            "Who can make it has a Whisper button for everyone online, and Request this craft is always in the same spot.",
+            "Recipes nobody has uses the same dropdowns and shows how many recipes each profession is missing.",
+            "Long dropdown lists scroll with the mouse wheel.",
+        },
+        fixed = {
+            "Crafter counts on Crafting counted every alt. They now count people, like the Home page.",
+        },
+    },
     { version = "1.6.0",
         added = {
             "Home page: one search box for items, players and professions, a tile for each profession, what is waiting on you, and the next raid with its role counts.",

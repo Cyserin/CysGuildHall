@@ -423,7 +423,8 @@ local function PaintDetail(p)
                 local x = pr[pid]
                 local skill = (x.m and x.m > 0) and ("%d / %d"):format(x.s or 0, x.m) or tostring(x.s or 0)
                 local n = x.r and #x.r or 0
-                Add(("   |T%d:14:14|t %s  |cffd6c49e%s%s|r"):format(ProfIcon(pid), GH.ProfName(pid), skill, n > 0 and ("  -  " .. n .. (n == 1 and " recipe" or " recipes")) or ""))
+                local sp = GH.Prof.SpecName and GH.Prof.SpecName(x.x)
+                Add(("   |T%d:14:14|t %s%s  |cffd6c49e%s%s|r"):format(ProfIcon(pid), GH.ProfName(pid), sp and ("  |cff9cc4ff" .. sp .. "|r") or "", skill, n > 0 and ("  -  " .. n .. (n == 1 and " recipe" or " recipes")) or ""))
             end
         end
     end

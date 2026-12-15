@@ -209,7 +209,7 @@ local function Finish(pid, skill, max, learned, partial, all)
             if old.r[i] ~= learned[i] then changed = true; break end
         end
     end
-    m.profs[pid] = { s = skill, m = max, r = learned }
+    m.profs[pid] = { s = skill, m = max, r = learned, x = old and old.x }   -- x: see P.ReadSpecs
     GH.db.mine[me] = true
     m.seen = GetServerTime()
     if changed then
@@ -364,6 +364,107 @@ end
 GH.On("PLAYER_LOGIN", function() PruneSoon(8) end)
 GH.On("SKILL_LINES_CHANGED", function() PruneSoon(2) end)
 
+
+--------------------------------------------------------------------------------
+-- Specializations (Armorsmith, Gnomish...). Each character reads its own from its known
+-- spells and shares it with its profession entry: p.x = spec spell ID, 0 = none,
+-- nil = not known yet (that player runs a version before 1.7.0).
+--------------------------------------------------------------------------------
+P.SPEC_NAMES = { [9788] = "Armorsmith", [9787] = "Weaponsmith", [17039] = "Swordsmith", [17040] = "Hammersmith",
+    [17041] = "Axesmith", [20219] = "Gnomish", [20222] = "Goblin", [10656] = "Dragonscale", [10658] = "Elemental",
+    [10660] = "Tribal" }
+-- per profession, in menu order
+P.SPECS = { [164] = { 9788, 9787, 17041, 17040, 17039 }, [165] = { 10656, 10658, 10660 }, [202] = { 20219, 20222 } }
+-- a master smith is a Weaponsmith too
+P.SPEC_PARENT = { [17039] = 9787, [17040] = 9787, [17041] = 9787 }
+-- the trainer's version of a spell can be the one that stays known
+local SPEC_ALSO = { [20219] = 20220, [20222] = 20221 }
+
+-- Recipes that need a specialization (recipe spell IDs; engineering by the item it makes)
+local SPEC_RECIPES = {
+    [9787] = { 10003, 10007, 10015, 15292, 15294, 16995, 23638, 23639 },
+    [17041] = { 16970, 16991, 16994, 20897, 23653 },
+    [17039] = { 16978, 16985, 16990, 16992, 20890, 23652, 27832 },
+    [17040] = { 16973, 16983, 16988, 16993, 23650, 27830 },
+    [9788] = { 9954, 9974, 15296, 16655, 16660, 16667, 16724, 16729, 16741, 16742, 16744, 16745, 20872, 20873, 20874, 20876, 23636, 23637, 24399, 27829 },
+    [10658] = { 10630, 10632, 19059, 19061, 19067, 19076, 19078, 19079, 19090, 19095, 19101, 22928, 26279 },
+    [10660] = { 10621, 10647, 19053, 19062, 19063, 19066, 19068, 19073, 19074, 19080, 19081, 19084, 19086, 19087, 19097, 19104, 22927 },
+    [10656] = { 10619, 10650, 19050, 19054, 19060, 19077, 19085, 19089, 19094, 19107, 24654, 24655 },
+}
+local SPEC_ITEMS = {
+    [20219] = { 10726, 10545, 10724, 10721, 18986, 18660, 10645, 10725, 10720, 10716, 11826, 10713 },
+    [20222] = { 10588, 10543, 10542, 7189, 18984, 10727, 10587, 10577, 10586, 10646, 11825, 10644 },
+}
+local specOf, specOfItem = {}, {}
+for sp, ids in pairs(SPEC_RECIPES) do for _, id in ipairs(ids) do specOf[id] = sp end end
+for sp, ids in pairs(SPEC_ITEMS) do for _, id in ipairs(ids) do specOfItem[id] = sp end end
+
+-- Specialization a recipe needs (nil = any crafter)
+function P.SpecNeeded(recipeID)
+    local need = specOf[recipeID]
+    if need then return need end
+    local c = GH.db and GH.db.recipes[recipeID]
+    return c and c.o and specOfItem[c.o] or nil
+end
+function P.SpecName(sp) return sp and P.SPEC_NAMES[sp] or nil end
+-- does a crafter with specialization "has" cover "want"?
+function P.SpecCovers(has, want) return has ~= nil and (has == want or P.SPEC_PARENT[has] == want) end
+
+local function Knows(id)
+    if IsPlayerSpell then
+        local ok, v = pcall(IsPlayerSpell, id)
+        if ok and v then return true end
+    end
+    if IsSpellKnown then
+        local ok, v = pcall(IsSpellKnown, id)
+        if ok and v then return true end
+    end
+    return false
+end
+
+-- This character's specialization in a profession: spell ID, 0 = none, nil = it has no specializations
+function P.MySpec(pid)
+    local list = P.SPECS[pid]
+    if not list then return nil end
+    local found = 0
+    for _, id in ipairs(list) do
+        if Knows(id) or (SPEC_ALSO[id] and Knows(SPEC_ALSO[id])) then
+            -- Hammersmith and friends win over plain Weaponsmith
+            if found == 0 or P.SPEC_PARENT[id] then found = id end
+        end
+    end
+    return found
+end
+
+-- Puts your specializations on your entry; shares it again when one changed
+function P.ReadSpecs()
+    local g = GH.Guild()
+    local m = g and g.members[GH.Me()]
+    if not m or not m.profs then return end
+    local changed
+    for pid, p in pairs(m.profs) do
+        local x = P.MySpec(pid)
+        if x and p.x ~= x then p.x = x; changed = true end
+    end
+    if not changed then return end
+    m.rev = math.max(GetServerTime(), (m.rev or 0) + 1)
+    GH.Fire("DATA", GH.Me())
+    if GH.Comm then
+        GH.Comm.SendEntry(GH.Me())
+        GH.Comm.SendSpecs()
+    end
+end
+local specTimer
+local function SpecSoon(delay)
+    if specTimer then specTimer:Cancel() end
+    specTimer = C_Timer.NewTimer(delay, function() specTimer = nil; P.ReadSpecs() end)
+end
+GH.On("PLAYER_LOGIN", function() SpecSoon(9) end)
+-- learned or dropped a specialization (the timer keeps it to one read per burst)
+GH.On("SKILL_LINES_CHANGED", function() SpecSoon(4) end)
+GH.On("LEARNED_SPELL_IN_SKILL_LINE", function() SpecSoon(4) end)
+GH.On("QUEST_TURNED_IN", function() SpecSoon(4) end)
+GH.On("TRADE_SKILL_SHOW", function() SpecSoon(3) end)
 
 --------------------------------------------------------------------------------
 -- Where unknown recipes come from (Gaps tab), besides the game's own source text:

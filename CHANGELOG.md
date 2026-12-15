@@ -2,6 +2,19 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.7.0
+- **New Crafting page**: pick a profession and its items are right there under folding categories (Plate Chest, Two-Handed Axes...), with the first one already open on the right. Click a category to open or close it. Profession and Type are dropdowns at the top too. **Up to my level** in the search box leaves only what you can use, best first, in every category. Rows are bigger, with one fact each: how many people can make it, and a green dot when one of them is online.
+- **Specializations**: Guild Hall now knows who is an Armorsmith, Weaponsmith, Axesmith, Hammersmith, Swordsmith, Gnomish or Goblin engineer, or Dragonscale, Elemental or Tribal leatherworker.
+  - It shows in blue next to the crafter's name on Crafting and Members, and in crafter tooltips.
+  - Items only one specialization can make say so ("Armorsmith only").
+  - With Blacksmithing, Engineering or Leatherworking picked, a **specialization dropdown** shows just those items. Under Crafters it shows just those people.
+  - Each player's addon reads their own, so a guildmate shows up once they run 1.7.0 and log in.
+- The item page: **Who can make it** has a Whisper button for everyone online and "3 d ago" for the rest, and **Request this craft** is always in the same spot.
+- Recipes nobody has: opens on a profession's missing recipes, with the same dropdowns. The profession dropdown shows how many each one is missing.
+- Typing in the search box still searches the whole guild. Your dropdowns come back when you clear it.
+- Long dropdown lists scroll with the mouse wheel.
+- Fixed: crafter counts on Crafting counted every alt, so they didn't match the Home page. Both count people now.
+
 ## 1.6.0
 - **Five tabs instead of nine**: Home, Crafting, Raids, Bank and Members, with Options behind the gear icon. Crafting has a **Show** dropdown (Items we can make, Crafters, Requests, Recipes nobody has) and so does Raids (Calendar, Raid prep). Each page has one line saying what to do there.
 - New **Home** page, where the window now opens:

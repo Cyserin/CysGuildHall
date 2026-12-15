@@ -483,19 +483,70 @@ function S.MoneyInput(parent)
 end
 
 --------------------------------------------------------------------------------
--- Dropdown: items() -> { { value, text }, ... }; get() -> value; set(value).
+-- Dropdown: items(open) -> { { value, text, note }, ... }; get() -> value; set(value).
+-- note = small text on the right, only in the open list (open = true while it is opening).
 -- Click opens the list under the button; picking, clicking elsewhere or hiding
 -- the button closes it. b:Refresh() repaints the label. b.placeholder = text when
 -- the current value is not in the list.
 --------------------------------------------------------------------------------
 local menu, catcher
 local MENU_ROW = 20
+local MENU_MAX = 20   -- longer lists scroll with the mouse wheel or the thin bar
 
 local function CloseMenu()
     if menu then menu:Hide(); menu.owner = nil end
     if catcher then catcher:Hide() end
 end
 S.CloseMenu = CloseMenu
+
+local function PaintMenu()
+    local T = S.T()
+    local shown = math.min(#menu.items, MENU_MAX)
+    for i = 1, shown do
+        local r = menu.rows[i]
+        if not r then
+            r = CreateFrame("Button", nil, menu)
+            r:SetHeight(MENU_ROW)
+            r.hl = S.Tex(r, "BACKGROUND", T.cardHover)
+            r.hl:SetAllPoints()
+            r.hl:Hide()
+            r.mark = S.Tex(r, "ARTWORK", T.brand)
+            r.mark:SetWidth(2)
+            r.mark:SetPoint("TOPLEFT", 1, -3)
+            r.mark:SetPoint("BOTTOMLEFT", 1, 3)
+            r.text = S.Text(r, 11, T.text)
+            r.text:SetPoint("LEFT", 12, 0)
+            r.text:SetWordWrap(false)
+            r.note = S.Text(r, 11, T.dim, "RIGHT")
+            r.note:SetPoint("RIGHT", -8, 0)
+            r:SetScript("OnEnter", function(s) s.hl:Show() end)
+            r:SetScript("OnLeave", function(s) s.hl:Hide() end)
+            r:SetScript("OnClick", function(s)
+                local o = menu.owner
+                CloseMenu()
+                if o then
+                    o.set(s.value)
+                    o:Refresh()
+                end
+            end)
+            menu.rows[i] = r
+        end
+        local it = menu.items[menu.off + i]
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 2, -3 - (i - 1) * MENU_ROW)
+        r:SetPoint("TOPRIGHT", menu.maxOff > 0 and -14 or -2, -3 - (i - 1) * MENU_ROW)
+        r.value = it[1]
+        r.text:SetText(it[2])
+        r.note:SetText(it[3] or "")
+        local on = it[1] == menu.cur
+        r.mark:SetShown(on)
+        local c = on and T.accent or T.text
+        r.text:SetTextColor(c[1], c[2], c[3])
+        r:Show()
+    end
+    for i = shown + 1, #menu.rows do menu.rows[i]:Hide() end
+    menu.sb:Update(menu.off, menu.maxOff, shown, #menu.items)
+end
 
 local function OpenMenu(owner)
     local T = S.T()
@@ -511,56 +562,38 @@ local function OpenMenu(owner)
         menu:SetClampedToScreen(true)
         S.Chrome(menu, { T.card[1], T.card[2], T.card[3], 1 })
         menu.rows = {}
+        menu.probe = S.Text(menu, 11, T.text)   -- measures the labels
+        menu.probe:SetPoint("TOPLEFT")
+        menu:EnableMouse(true)
+        menu:EnableMouseWheel(true)
+        menu:SetScript("OnMouseWheel", function(_, delta)
+            menu.off = math.max(0, math.min(menu.maxOff, menu.off - delta * 3))
+            PaintMenu()
+        end)
+        menu.sb = S.ScrollBar(menu, function(off) menu.off = off; PaintMenu() end)
+        menu.sb:SetPoint("TOPRIGHT", -3, -4)
+        menu.sb:SetPoint("BOTTOMRIGHT", -3, 4)
     end
-    local items = owner.items() or {}
-    local cur = owner.get()
-    local widest = 0
+    menu.items, menu.cur, menu.owner, menu.off = owner.items(true) or {}, owner.get(), owner, 0
+    local items = menu.items
+    local rows = math.min(#items, MENU_MAX)
+    menu.maxOff = #items - rows
+    -- open on the current pick
     for i, it in ipairs(items) do
-        local r = menu.rows[i]
-        if not r then
-            r = CreateFrame("Button", nil, menu)
-            r:SetHeight(MENU_ROW)
-            r.hl = S.Tex(r, "BACKGROUND", T.cardHover)
-            r.hl:SetAllPoints()
-            r.hl:Hide()
-            r.mark = S.Tex(r, "ARTWORK", T.brand)
-            r.mark:SetWidth(2)
-            r.mark:SetPoint("TOPLEFT", 1, -3)
-            r.mark:SetPoint("BOTTOMLEFT", 1, 3)
-            r.text = S.Text(r, 11, T.text)
-            r.text:SetPoint("LEFT", 12, 0)
-            r.text:SetWordWrap(false)
-            r:SetScript("OnEnter", function(s) s.hl:Show() end)
-            r:SetScript("OnLeave", function(s) s.hl:Hide() end)
-            r:SetScript("OnClick", function(s)
-                local o = menu.owner
-                CloseMenu()
-                if o then
-                    o.set(s.value)
-                    o:Refresh()
-                end
-            end)
-            menu.rows[i] = r
-        end
-        r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 2, -3 - (i - 1) * MENU_ROW)
-        r:SetPoint("TOPRIGHT", -2, -3 - (i - 1) * MENU_ROW)
-        r.value = it[1]
-        r.text:SetText(it[2])
-        local on = it[1] == cur
-        r.mark:SetShown(on)
-        local c = on and T.accent or T.text
-        r.text:SetTextColor(c[1], c[2], c[3])
-        widest = math.max(widest, r.text:GetStringWidth())
-        r:Show()
+        if it[1] == menu.cur then menu.off = math.max(0, math.min(menu.maxOff, i - math.floor(MENU_MAX / 2))) end
     end
-    for i = #items + 1, #menu.rows do menu.rows[i]:Hide() end
-    menu:SetSize(math.max(owner:GetWidth(), widest + 28), #items * MENU_ROW + 6)
+    local widest = 0
+    for _, it in ipairs(items) do
+        menu.probe:SetText(it[2] .. (it[3] and ("    " .. it[3]) or ""))
+        widest = math.max(widest, menu.probe:GetStringWidth())
+    end
+    menu.probe:SetText("")
+    menu:SetSize(math.max(owner:GetWidth(), widest + (menu.maxOff > 0 and 40 or 28)), rows * MENU_ROW + 6)
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
-    menu.owner = owner
     catcher:Show()
     menu:Show()
+    PaintMenu()
 end
 
 function S.Dropdown(parent, w, h, items, get, set)

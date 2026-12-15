@@ -12,6 +12,7 @@
 --   B  several craft requests in one message (1.1.0+, only to members whose hello has "&=1")
 --   A  a player's main + alts (1.1.0+, only to members whose hello has "!=1")
 --   K  one guild bank tab's stock, or the bank's gold (1.3.0+, hello "*=1"; see Bank.lua)
+--   Y  a character's profession specializations (1.7.0+; older versions ignore it)
 --   J  one guild bank tab's log, or the gold log (1.3.3+, hello "*L=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
@@ -93,7 +94,8 @@ end
 C.OutName, C.InName = OutName, InName
 
 --------------------------------------------------------------------------------
--- Entry encoding: "pid:skill:max:recipe.recipe.recipe;pid:..." (all base 36)
+-- Entry encoding: "pid:skill:max:recipe.recipe.recipe;pid:..." (all base 36). 1.7.0+: a last
+-- "!spec" in the recipe list is the specialization (older versions skip what is not a number)
 --------------------------------------------------------------------------------
 function C.Encode(m)
     local pids = {}
@@ -104,6 +106,7 @@ function C.Encode(m)
         local p = m.profs[pid]
         local r = {}
         for i, id in ipairs(p.r or {}) do r[i] = GH.To36(id) end
+        if p.x then r[#r + 1] = "!" .. GH.To36(p.x) end
         parts[#parts + 1] = GH.To36(pid) .. ":" .. GH.To36(p.s or 0) .. ":" .. GH.To36(p.m or 0) .. ":" .. table.concat(r, ".")
     end
     return table.concat(parts, ";")
@@ -116,13 +119,17 @@ function C.Decode(body)
         local pid, s, mx, list = part:match("^(%w+):(%w*):(%w*):(.*)$")
         pid = GH.From36(pid)
         if not pid then return nil end
-        local r = {}
+        local r, x = {}, nil
         for id in list:gmatch("[^%.]+") do
-            local v = GH.From36(id)
-            if v then r[#r + 1] = v end
+            if id:sub(1, 1) == "!" then
+                x = GH.From36(id:sub(2))
+            else
+                local v = GH.From36(id)
+                if v then r[#r + 1] = v end
+            end
         end
         table.sort(r)
-        profs[pid] = { s = GH.From36(s) or 0, m = GH.From36(mx) or 0, r = r }
+        profs[pid] = { s = GH.From36(s) or 0, m = GH.From36(mx) or 0, r = r, x = x }
     end
     return profs
 end
@@ -237,7 +244,38 @@ function C.SendGuid(delay)
         guidPending = false
         Push("G~" .. OutName(GH.Me()) .. "~" .. guid)
         Push("V~" .. OutName(GH.Me()) .. "~" .. tostring(GH.version))
+        C.SendSpecs()
     end)
+end
+
+-- "Y~name~pid=spec,pid=spec" (base 36): our own specializations. They are in our entry too, but
+-- an entry passed on by an older version arrives without them, with the same revision.
+function C.SendSpecs()
+    local g = GH.Guild()
+    local m = g and g.members[GH.Me()]
+    local list = {}
+    for pid, p in pairs(m and m.profs or {}) do
+        if p.x then list[#list + 1] = GH.To36(pid) .. "=" .. GH.To36(p.x) end
+    end
+    if #list == 0 then return end
+    table.sort(list)
+    Push("Y~" .. OutName(GH.Me()) .. "~" .. table.concat(list, ","))
+end
+local function OnSpecs(text, sender)
+    local nm, body = text:match("^Y~([^~]+)~([%w=,]+)$")
+    if not nm then return end
+    -- only a character's own word counts
+    local name = InName(nm)
+    if name ~= sender then return end
+    local g = GH.Guild()
+    g = g and g.members[name]
+    local changed
+    for pid, x in body:gmatch("(%w+)=(%w+)") do
+        local p = g and g.profs and g.profs[GH.From36(pid) or 0]
+        x = GH.From36(x)
+        if p and x and p.x ~= x then p.x = x; changed = true end
+    end
+    if changed then GH.Fire("DATA", name) end
 end
 
 --------------------------------------------------------------------------------
@@ -741,6 +779,11 @@ local function OnData(text, sender, senderRealm)
     incoming[key] = nil
     local profs = C.Decode(table.concat(a.parts))
     if not profs then return end
+    -- an entry passed on by an older version has no specializations: keep the ones we knew
+    for pid, p in pairs(profs) do
+        local old = have and have.profs and have.profs[pid]
+        if p.x == nil and old then p.x = old.x end
+    end
     g.members[name] = { rev = rev, profs = profs, seen = have and have.seen }
     GH.Fire("DATA", name)
     -- fresh news (changed in the last 30 minutes): a new profession or new recipes
@@ -831,6 +874,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
     elseif kind == "V" then
         local nm, ver = text:match("^V~([^~]+)~(%d+[%d%.]*)$")
         if nm then SeenVersion(InName(nm, senderRealm), ver) end
+    elseif kind == "Y" then
+        OnSpecs(text, sender)
     elseif kind == "G" then
         local nm, guid = text:match("^G~([^~]+)~(Player%-[%w%-]+)$")
         local g = GH.Guild()

@@ -134,10 +134,10 @@ function I.Build()
         for pid, p in pairs(m.profs or {}) do
             local pr = profs[pid]
             if not pr then
-                pr = { pid = pid, crafters = 0, best = 0, max = 0, recipes = {} }
+                pr = { pid = pid, best = 0, max = 0, recipes = {}, people = {} }
                 profs[pid] = pr
             end
-            pr.crafters = pr.crafters + 1
+            pr.people[#pr.people + 1] = { name = name }
             if (p.s or 0) > pr.best then pr.best, pr.max = p.s or 0, p.m or 0 end
             for _, id in ipairs(p.r or {}) do
                 if name == me then mineKnown[id] = pid end
@@ -145,7 +145,7 @@ function I.Build()
                     pr.recipes[id] = true
                     local list = byRecipe[id]
                     if not list then list = {}; byRecipe[id] = list end
-                    list[#list + 1] = { name = name, s = p.s or 0, m = p.m or 0, pid = pid }
+                    list[#list + 1] = { name = name, s = p.s or 0, m = p.m or 0, pid = pid, x = p.x }
                 end
             end
         end
@@ -211,7 +211,7 @@ local function GroupAlts(list)
             return a.name < b.name
         end)
         local head = grp[1]
-        local e = { name = head.name, s = head.s, m = head.m, pid = head.pid, online = head.online }
+        local e = { name = head.name, s = head.s, m = head.m, pid = head.pid, online = head.online, x = head.x }
         for i = 2, #grp do
             local o = grp[i]
             if o.online then e.online = true end
@@ -225,12 +225,45 @@ local function GroupAlts(list)
 end
 I.GroupAlts = GroupAlts
 
+-- How many people a crafter list stands for (alts count as their main), and how many of them
+-- are online. cache = a table shared by the calls of one pass.
+local function People(list, cache)
+    local group = GH.db.settings.altGroup and next(GH.altMain)
+    local n, on, seen, seenOn = 0, 0, {}, {}
+    for _, c in ipairs(list) do
+        local e = cache[c.name]
+        if not e then
+            e = { group and GH.MainOf(c.name) or GH.RosterName(c.name), GH.IsOnline(c.name) and true or false }
+            cache[c.name] = e
+        end
+        if not seen[e[1]] then seen[e[1]] = true; n = n + 1 end
+        if e[2] and not seenOn[e[1]] then seenOn[e[1]] = true; on = on + 1 end
+    end
+    return n, on
+end
+
+-- Specialization a recipe needs (spell ID), nil = anyone with the profession. When a guildmate
+-- with another specialization knows it, the game clearly doesn't ask for one.
+function I.SpecOf(recipeID)
+    local need = GH.Prof.SpecNeeded(recipeID)
+    if not need then return nil end
+    for _, c in ipairs(byRecipe[recipeID] or {}) do
+        if c.x and c.x > 0 and not GH.Prof.SpecCovers(c.x, need) then return nil end
+    end
+    return need
+end
+
+-- item type filter: "Armor>Plate Wrist" = one type, "Armor>" = the whole group
+local function InCat(catKey, group, cat)
+    return not catKey or catKey == group .. ">" .. cat or catKey == group .. ">"
+end
+
 -- crafters of a recipe, online first
 function I.Crafters(recipeID)
     I.Build()
     local out = {}
     for _, c in ipairs(byRecipe[recipeID] or {}) do
-        out[#out + 1] = { name = c.name, s = c.s, m = c.m, pid = c.pid, online = GH.IsOnline(c.name) or false }
+        out[#out + 1] = { name = c.name, s = c.s, m = c.m, pid = c.pid, x = c.x, online = GH.IsOnline(c.name) or false }
     end
     return SortCrafters(GroupAlts(out))
 end
@@ -294,7 +327,7 @@ function I.SourceBucket(kind)
     return "Other"
 end
 
-function I.Gaps(pid, q, catKey, srcF)
+function I.Gaps(pid, q, catKey, srcF, spec)
     I.Build()
     q = q and q:lower() or ""
     local pids = {}
@@ -307,7 +340,7 @@ function I.Gaps(pid, q, catKey, srcF)
                 if c and not c.p then c.p = p end
                 local name = I.RecipeName(id)
                 local gr, ca = I.Category(id)
-                local inCat = not catKey or (gr .. ">" .. ca) == catKey
+                local inCat = InCat(catKey, gr, ca) and (not spec or I.SpecOf(id) == spec)
                 if inCat and (q == "" or name:lower():find(q, 1, true) or (c and c.n and c.n:lower():find(q, 1, true))) then
                     local src = GH.Prof.SourceKind(c) or I.SourceKind(c and c.src)
                     if not srcF or I.SourceBucket(src) == srcF then
@@ -325,28 +358,7 @@ function I.Gaps(pid, q, catKey, srcF)
     return out
 end
 
--- Item types of one profession's unknown recipes, like I.Categories
-function I.GapCategories(pid, srcF)
-    local counts, out = {}, {}
-    for _, r in ipairs(I.Gaps(pid, nil, nil, srcF)) do
-        local key = r.group .. ">" .. r.cat
-        local e = counts[key]
-        if not e then
-            e = { kind = "cat", key = key, group = r.group, name = r.cat, count = 0 }
-            counts[key] = e
-            out[#out + 1] = e
-        end
-        e.count = e.count + 1
-    end
-    table.sort(out, function(a, b)
-        if a.group ~= b.group then return a.group < b.group end
-        return a.name < b.name
-    end)
-    return out
-end
-
-function I.GapCount(pid, srcF)
-    if srcF then return #I.Gaps(pid, nil, nil, srcF) end
+function I.GapCount(pid)
     I.Build()
     local n = 0
     for _, id in ipairs(GH.db.allRecipes[pid] or {}) do if not byRecipe[id] and not I.IsBoP(id) then n = n + 1 end end
@@ -549,34 +561,29 @@ function I.Category(recipeID)
     return group, cat
 end
 
-local function OnlineCount(list)
-    local n = 0
-    for _, c in ipairs(list) do if GH.IsOnline(c.name) then n = n + 1 end end
-    return n
-end
-
 -- Search results: { kind = "recipe", id, name, crafters, online } sorted by name
 -- filter: pid (profession) and/or catKey ("group>category")
-function I.Search(query, pid, catKey)
+function I.Search(query, pid, catKey, spec)
     I.Build()
     local q = query and query:lower() or ""
-    local out = {}
+    local out, cache = {}, {}
     for id, list in pairs(byRecipe) do
         local inProf = not pid
         if pid then
             for _, c in ipairs(list) do if c.pid == pid then inProf = true; break end end
         end
         if inProf and catKey then
-            local gr, ca = I.Category(id)
-            inProf = (gr .. ">" .. ca) == catKey
+            inProf = InCat(catKey, I.Category(id))
         end
+        if inProf and spec then inProf = I.SpecOf(id) == spec end
         if inProf then
             local name = I.RecipeName(id)
             local c = GH.db.recipes[id]
             local alt = c and c.n
             if q == "" or name:lower():find(q, 1, true) or (alt and alt:lower():find(q, 1, true)) then
                 local gr, ca = I.Category(id)
-                out[#out + 1] = { kind = "recipe", id = id, name = name, crafters = #list, online = OnlineCount(list), group = gr, cat = ca }
+                local n, on = People(list, cache)
+                out[#out + 1] = { kind = "recipe", id = id, name = name, pid = list[1].pid, crafters = n, online = on, group = gr, cat = ca }
             end
         end
     end
@@ -589,11 +596,11 @@ end
 
 function I.Professions()
     I.Build()
-    local out = {}
+    local out, cache = {}, {}
     for pid, p in pairs(profs) do
         local n = 0
         for _ in pairs(p.recipes) do n = n + 1 end
-        out[#out + 1] = { kind = "prof", pid = pid, name = GH.ProfName(pid), crafters = p.crafters, best = p.best, max = p.max, recipes = n }
+        out[#out + 1] = { kind = "prof", pid = pid, name = GH.ProfName(pid), crafters = (People(p.people, cache)), best = p.best, max = p.max, recipes = n }
     end
     table.sort(out, function(a, b)
         if a.name ~= b.name then return a.name < b.name end
@@ -605,19 +612,20 @@ end
 -- Crafters tab: every profession with its characters, best skill first.
 -- { kind = "crprof", pid, name, count } then { kind = "crafter", name, s, m, pid, online, chars?, altOf? }
 -- pidF = one profession only; q = matches the player or the profession name
-function I.CrafterList(pidF, q, fold)
+-- spec = only crafters with that specialization
+function I.CrafterList(pidF, q, fold, spec)
     local g = GH.Guild()
     if not g then return {} end
     q = q and q:lower() or ""
     local per = {}
     for name, m in pairs(g.members) do
         for pid, p in pairs(m.profs or {}) do
-            if not pidF or pid == pidF then
+            if (not pidF or pid == pidF) and (not spec or GH.Prof.SpecCovers(p.x, spec)) then
                 local pname = GH.ProfName(pid)
                 if q == "" or GH.Short(name):lower():find(q, 1, true) or pname:lower():find(q, 1, true) then
                     local l = per[pid]
                     if not l then l = {}; per[pid] = l end
-                    l[#l + 1] = { name = name, s = p.s or 0, m = p.m or 0, pid = pid, online = GH.IsOnline(name) or false }
+                    l[#l + 1] = { name = name, s = p.s or 0, m = p.m or 0, pid = pid, x = p.x, online = GH.IsOnline(name) or false }
                 end
             end
         end
@@ -655,28 +663,29 @@ function I.CrafterProfs()
     return out, seen
 end
 
--- Item types across the guild: { kind = "cat", key, group, name, count } sorted by group then name
-function I.Categories(pid)
-    I.Build()
-    local counts = {}
-    local set = byRecipe
-    if pid then set = profs[pid] and profs[pid].recipes or {} end
-    for id in pairs(set) do
-        local gr, ca = I.Category(id)
-        local key = gr .. ">" .. ca
-        local e = counts[key]
-        if not e then
-            e = { kind = "cat", key = key, group = gr, name = ca, count = 0 }
-            counts[key] = e
+-- Item types of a recipe list (from I.Search or I.Gaps), for the Type dropdown:
+-- { { group, name, key, count, cats = { { name, key, count }, ... } }, ... } by name
+function I.Types(list)
+    local by, out = {}, {}
+    for _, r in ipairs(list) do
+        local g = by[r.group]
+        if not g then
+            g = { name = r.group, key = r.group .. ">", count = 0, cats = {}, by = {} }
+            by[r.group] = g
+            out[#out + 1] = g
         end
-        e.count = e.count + 1
+        g.count = g.count + 1
+        local c = g.by[r.cat]
+        if not c then
+            c = { name = r.cat, key = r.group .. ">" .. r.cat, count = 0 }
+            g.by[r.cat] = c
+            g.cats[#g.cats + 1] = c
+        end
+        c.count = c.count + 1
     end
-    local out = {}
-    for _, e in pairs(counts) do out[#out + 1] = e end
-    table.sort(out, function(a, b)
-        if a.group ~= b.group then return a.group < b.group end
-        return a.name < b.name
-    end)
+    local function ByName(a, b) return a.name < b.name end
+    table.sort(out, ByName)
+    for _, g in ipairs(out) do table.sort(g.cats, ByName) end
     return out
 end
 
@@ -689,9 +698,9 @@ GH.Window = W
 local WIDTH, HEIGHT = 800, 514
 local HEAD_H, BAR_H = 40, 34   -- title + tabs, then the page bar (page name + Show dropdown)
 local LIST_W = 300
-local ROW_H = 22
-local ROWS = 16
-local CRAFTER_ROWS = 5
+local ROW_H = 28
+local ROWS = 13
+local CRAFTER_ROWS, LINE_H = 6, 22   -- most crafter lines on an item; line height on the right side
 
 -- "Can make it" line extras: only "alt of Main Name" when just an alt can make it
 local function ColorName(full)
@@ -727,12 +736,23 @@ local function SeenText(full)
     local t = h < 1 and "<1 h" or h < 24 and (h .. " h") or (math.floor(h / 24) .. " d")
     return "|cffb3a78cOffline, last on " .. t .. " ago|r"
 end
+-- "  Armorsmith" in blue after a crafter's name (nothing when they have none, or we don't know)
+local function SpecTag(x)
+    local n = GH.Prof.SpecName(x)
+    return n and ("  |cff9cc4ff" .. n .. "|r") or ""
+end
+-- "3 d ago" for an offline character ("offline" when the game doesn't say)
+local function LastOn(full)
+    local e = GH.RosterEntry(full)
+    local h = e and e.lastH
+    if not h then return "offline" end
+    return (h < 1 and "<1 h" or h < 24 and (h .. " h") or (math.floor(h / 24) .. " d")) .. " ago"
+end
 local function CrafterTip(row)
     local c = row.data
     if not c then return end
     if row.hl then row.hl:Show() end
     local wt = WhisperTarget(c)
-    if row.wh then row.wh:SetShown(wt and true or false) end
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     local main = c.altOf or (c.chars and GH.RosterName(c.chars[1].name)) or c.name
     GameTooltip:SetText(GH.Short(main) .. (c.altOf and " (alt can make it)" or ""), 0.85, 0.64, 0.13)
@@ -740,7 +760,7 @@ local function CrafterTip(row)
         local tag = (GH.RosterName(o.name) == main) and "main" or "alt"
         local skill = o.m > 0 and ("%d / %d"):format(o.s, o.m) or tostring(o.s)
         GameTooltip:AddDoubleLine(ColorName(o.name) .. "  |cffd6c49e" .. tag .. "|r",
-            skill .. (o.online and "  |cff4fd66bonline|r" or "  |cffb3a78coffline|r"), 1, 1, 1, 0.84, 0.77, 0.62)
+            (GH.Prof.SpecName(o.x) and ("|cff9cc4ff" .. GH.Prof.SpecName(o.x) .. "|r  ") or "") .. skill .. (o.online and "  |cff4fd66bonline|r" or "  |cffb3a78coffline|r"), 1, 1, 1, 0.84, 0.77, 0.62)
     end
     if c.chars or c.altOf then
         GameTooltip:AddLine("Alts come from each player's own main + alts pick (in Options), else a note naming the main.", 0.84, 0.77, 0.62, true)
@@ -754,7 +774,6 @@ local function CrafterTip(row)
 end
 local function CrafterLeave(row)
     if row.hl then row.hl:Hide() end
-    if row.wh then row.wh:Hide() end
     GameTooltip:Hide()
 end
 local function DotTip(hit)
@@ -774,8 +793,9 @@ end
 local REAGENT_ROWS = 7
 
 local frame
-local state = { tab = "home", query = "", prof = nil, cat = nil, results = {}, offset = 0, selected = nil, req = nil, make = 1,
-    gapProf = nil, prevTab = "home", lastList = "craft" }
+-- f = what the dropdowns next to the search box show, per view: { prof, cat = { key, name }, spec }
+local state = { tab = "home", query = "", f = { craft = {}, gaps = {}, crafters = {} }, open = {}, results = {}, offset = 0,
+    selected = nil, req = nil, make = 1, prevTab = "home", lastList = "craft" }
 
 local function ItemTip(owner, itemID)
     if not itemID then return end
@@ -829,7 +849,7 @@ local STATE_SHORT = { open = "open", claimed = "claimed", ready = "mats ready", 
 --------------------------------------------------------------------------------
 -- List (left)
 --------------------------------------------------------------------------------
-local Paint, PaintDetail, SetTab, PaintOptions, BuildOptions, PaintVersions, PaintCrafter, SetFilter
+local Paint, PaintDetail, SetTab, PaintOptions, BuildOptions, PaintVersions, PaintCrafter, SetFilter, SetSearch
 
 local function HintText()
     if state.tab == "requests" then return "Search requests..." end
@@ -868,15 +888,11 @@ local function LevelOrder(list)
     local mode = GH.db.settings.craftSort or "name"
     if mode == "name" then return list end
     local my = UnitLevel("player") or 60
-    local out, head = {}, nil
+    local out = {}
     for _, r in ipairs(list) do
-        if r.kind == "recipe" then
-            local c = GH.db.recipes[r.id]
-            r.lvl = c and c.o and I.ReqLevel(c.o) or 0
-            if mode ~= "mine" or r.lvl <= my then out[#out + 1] = r end
-        elseif r.kind == "back" then
-            head = r
-        end
+        local c = GH.db.recipes[r.id]
+        r.lvl = c and c.o and I.ReqLevel(c.o) or 0
+        if mode ~= "mine" or r.lvl <= my then out[#out + 1] = r end
     end
     local high = mode == "mine"
     table.sort(out, function(a, b)
@@ -886,7 +902,91 @@ local function LevelOrder(list)
         end
         return a.name < b.name
     end)
-    if head then table.insert(out, 1, head) end
+    return out
+end
+
+-- The right side always shows something: when the picked line is gone, the first one is picked.
+-- state.picked = you clicked it: it stays while the list still has it (an automatic pick follows the top).
+-- state.pin = a recipe opened from elsewhere, kept even when the list doesn't hold it.
+local function IsCrafter(d, full)
+    if d.name == full then return true end
+    for _, o in ipairs(d.chars or {}) do if o.name == full then return true end end
+    return false
+end
+local function PickFirst(list)
+    if state.tab == "craft" or state.tab == "gaps" then
+        local first
+        for _, d in ipairs(list) do
+            if d.kind == "recipe" then
+                if d.id == state.selected and state.picked then return end
+                first = first or d
+            end
+        end
+        if state.selected and state.pin == state.selected then return end
+        state.picked = nil
+        if first and first.id == state.selected then return end
+        state.selected, state.req, state.make = first and first.id or nil, nil, 1
+    elseif state.tab == "requests" then
+        local first
+        for _, d in ipairs(list) do
+            if d.id == state.req then return end
+            first = first or d
+        end
+        -- one just made or opened can be outside the picked filter
+        local cur = state.req and state.query == "" and GH.Requests.Get(state.req)
+        if cur and cur.st ~= "cancelled" then return end
+        if first then state.selected, state.req, state.make = first.rc, first.id, first.r.n
+        else state.req = nil end
+    elseif state.tab == "crafters" then
+        local first
+        for _, d in ipairs(list) do
+            if d.kind == "crafter" then
+                if state.crafter and IsCrafter(d, state.crafter) then return end
+                first = first or d
+            end
+        end
+        if first then state.crafter = first.name end   -- every profession folded: keep the pick
+    end
+end
+
+-- A profession's items under their item types: one folding header per type ("Plate Chest  4").
+-- Short lists start open; long ones start with just the first type open. state.open remembers clicks.
+local function Grouped(list, key)
+    local types = I.Types(list)
+    local by = {}
+    for _, r in ipairs(list) do
+        local k = r.group .. ">" .. r.cat
+        by[k] = by[k] or {}
+        table.insert(by[k], r)   -- keeps the list's own order (A-Z or by level)
+    end
+    local heads = 0
+    for _, g in ipairs(types) do heads = heads + #g.cats end
+    local short = heads < 2 or heads + #list <= ROWS
+    local out = {}
+    for _, g in ipairs(types) do
+        for _, c in ipairs(g.cats) do
+            local id = key .. c.key
+            local open = state.open[id]
+            if open == nil then open = short or #out == 0 end
+            out[#out + 1] = { kind = "cat", id = id, name = c.name, count = c.count, folded = not open }
+            if open then for _, r in ipairs(by[c.key]) do out[#out + 1] = r end end
+        end
+    end
+    return out
+end
+-- All professions: one line each, a click goes into it
+local function ByProfession(list)
+    local by, out = {}, {}
+    for _, r in ipairs(list) do
+        local p = by[r.pid]
+        if not p then
+            p = { kind = "prof", pid = r.pid, name = GH.ProfName(r.pid), count = 0 }
+            by[r.pid] = p
+            out[#out + 1] = p
+        end
+        p.count = p.count + 1
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
     return out
 end
 
@@ -909,52 +1009,11 @@ local function Rebuild()
     elseif state.tab == "bank" then
         if GH.BankPanel then GH.BankPanel.Paint() end
     elseif state.tab == "gaps" then
-        if state.query ~= "" then
-            for _, r in ipairs(I.Gaps(nil, state.query, nil, state.gapSrc)) do list[#list + 1] = r end
-        elseif state.gapProf and state.gapCat then
-            list[1] = { kind = "back" }
-            for _, r in ipairs(I.Gaps(state.gapProf, nil, state.gapCat.key, state.gapSrc)) do list[#list + 1] = r end
-        elseif state.gapProf then
-            -- item types under their groups, like the Crafting tab
-            list[1] = { kind = "back" }
-            local lastGroup
-            for _, c in ipairs(I.GapCategories(state.gapProf, state.gapSrc)) do
-                if c.group ~= lastGroup then
-                    lastGroup = c.group
-                    list[#list + 1] = { kind = "group", name = c.group }
-                end
-                list[#list + 1] = c
-            end
-        else
-            local pids, seen = {}, {}
-            for _, pid in ipairs(GH.Prof.CRAFTS) do pids[#pids + 1] = pid; seen[pid] = true end
-            for pid in pairs(GH.db.allRecipes) do if not seen[pid] then pids[#pids + 1] = pid end end
-            local open, none, wait = {}, {}, {}
-            for _, pid in ipairs(pids) do
-                local pr = I.ProfInfo(pid)
-                local name = GH.ProfName(pid)
-                if GH.db.allRecipes[pid] then
-                    local n = I.GapCount(pid, state.gapSrc)
-                    local right
-                    if n > 0 then right = ("%d of %d"):format(n, #GH.db.allRecipes[pid])
-                    elseif state.gapSrc then right = "none"
-                    else right = "|cff4fd66ball known|r" end
-                    open[#open + 1] = { kind = "gapprof", pid = pid, name = name, right = right }
-                elseif not pr then
-                    none[#none + 1] = { kind = "gapnone", pid = pid, name = name, right = "|cfff0a04bnobody|r" }
-                else
-                    wait[#wait + 1] = { kind = "gapwait", pid = pid, name = name,
-                        right = pr.max > 0 and ("best %d / %d"):format(pr.best, pr.max) or ("best %d"):format(pr.best) }
-                end
-            end
-            local function ByName(a, b) return a.name < b.name end
-            for _, sec in ipairs({ { "Recipes nobody knows", open }, { "No crafter in the guild", none }, { "Not checked yet", wait } }) do
-                if #sec[2] > 0 then
-                    table.sort(sec[2], ByName)
-                    list[#list + 1] = { kind = "header", name = sec[1] }
-                    for _, r in ipairs(sec[2]) do list[#list + 1] = r end
-                end
-            end
+        local f = state.f.gaps
+        -- every profession at once only while searching
+        if f.prof or state.query ~= "" then
+            list = I.Gaps(f.prof, state.query, f.cat and f.cat.key, state.gapSrc, f.spec)
+            if state.query == "" and not f.cat then list = Grouped(list, "gaps" .. f.prof .. ":") end
         end
     elseif state.tab == "requests" then
         local q = state.query:lower()
@@ -977,76 +1036,78 @@ local function Rebuild()
         local pf = GH.db.settings.crProf
         if pf then
             local _, has = I.CrafterProfs()
-            if not has[pf] then pf = nil; GH.db.settings.crProf = nil end
+            if not has[pf] then pf = nil; GH.db.settings.crProf = nil; state.f.crafters.spec = nil end
         end
         -- folded professions stay folded, except while searching
-        list = I.CrafterList(pf, state.query, state.query == "" and GH.db.settings.crFold or nil)
-    elseif state.query ~= "" then
-        -- typing always searches the whole guild (the profession / type you were in comes back when cleared)
-        for _, r in ipairs(I.Search(state.query)) do list[#list + 1] = r end
-        list = LevelOrder(list)
-    elseif state.cat then
-        -- one item type: its recipes
-        list[1] = { kind = "back" }
-        for _, r in ipairs(I.Search("", state.prof, state.cat.key)) do list[#list + 1] = r end
-        list = LevelOrder(list)
-    elseif state.prof then
-        -- one profession: its item types, under their groups (Armor, Weapon, ...)
-        list[1] = { kind = "back" }
-        local lastGroup
-        for _, c in ipairs(I.Categories(state.prof)) do
-            if c.group ~= lastGroup then
-                lastGroup = c.group
-                list[#list + 1] = { kind = "group", name = c.group }
-            end
-            list[#list + 1] = c
-        end
+        local spec = state.f.crafters.spec
+        list = I.CrafterList(pf, state.query, state.query == "" and not pf and GH.db.settings.crFold or nil, pf and spec)
     else
-        local profsList = I.Professions()
-        if #profsList > 0 then
-            list[#list + 1] = { kind = "header", name = "Professions" }
-            for _, p in ipairs(profsList) do list[#list + 1] = p end
+        local f = state.f.craft
+        list = LevelOrder(I.Search(state.query, f.prof, f.cat and f.cat.key, f.spec))
+        if state.query == "" and not f.cat then
+            if f.prof then list = Grouped(list, f.prof .. ":") else list = ByProfession(list) end
         end
     end
     state.results = list
     local maxOff = math.max(0, #list - ROWS)
     if state.offset > maxOff then state.offset = maxOff end
+    PickFirst(list)
     Paint()
 end
 
+-- Typing searches the whole guild: the dropdowns go to All, and come back when the box is cleared
+-- (unless one was picked meanwhile).
+local function Unsearch(f)
+    if f and f.saved then
+        if not (f.prof or f.cat or f.spec) then f.prof, f.cat, f.spec = f.saved[1], f.saved[2], f.saved[3] end
+        f.saved = nil
+    end
+end
 local function SetQuery(text)
-    state.query = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local was = state.query
+    local now = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if was == now then return end
+    state.query = now
     state.offset = 0
+    local f = (state.tab == "craft" or state.tab == "gaps") and state.f[state.tab]
+    if f and was == "" then
+        f.saved = { f.prof, f.cat, f.spec }
+        f.prof, f.cat, f.spec = nil, nil, nil
+    elseif f and now == "" then
+        Unsearch(f)
+    end
     Rebuild()
 end
+-- set the box from code (its own change event can come a frame later)
+function SetSearch(text)
+    if frame.search:GetText() ~= text then frame.search:SetText(text) end
+    SetQuery(text)
+end
 
-function SetFilter(prof, cat)
-    state.prof, state.cat, state.offset = prof, cat, 0
-    frame.search.hint:SetText(HintText())
+-- dropdowns of the Crafting and Recipes nobody has views
+function SetFilter(prof, cat, spec)
+    local f = state.f[state.tab]
+    if f.prof ~= prof then cat, spec = nil, nil end   -- types and specializations belong to the profession
+    f.prof, f.cat, f.spec = prof, cat, spec
+    state.offset, state.pin = 0, nil
     Rebuild()
 end
 
 local function ClickRow(row)
     local d = row.data
     if not d then return end
-    if d.kind == "gapprof" then
-        state.gapProf, state.gapCat, state.offset = d.pid, nil, 0
+    if d.kind == "cat" then
+        -- folding never changes what the right side shows
+        state.open[d.id] = d.folded and true or false
+        state.pin = state.selected
         Rebuild()
-    elseif d.kind == "cat" and state.tab == "gaps" then
-        state.gapCat, state.offset = { key = d.key, name = d.name }, 0
-        Rebuild()
-    elseif d.kind == "back" and state.tab == "gaps" then
-        if state.gapCat then state.gapCat = nil else state.gapProf = nil end
-        state.offset = 0
-        Rebuild()
-    elseif d.kind == "prof" then
-        SetFilter(d.pid, nil)
-    elseif d.kind == "cat" then
-        SetFilter(state.prof, { key = d.key, name = d.name })
-    elseif d.kind == "back" then
-        if state.cat and state.prof then SetFilter(state.prof, nil) else SetFilter(nil, nil) end
+        return
+    end
+    state.pin = nil
+    if d.kind == "prof" then
+        SetFilter(d.pid)
     elseif d.kind == "recipe" then
-        state.selected, state.req, state.make = d.id, nil, 1
+        state.selected, state.req, state.make, state.picked = d.id, nil, 1, true
         Paint()
     elseif d.kind == "req" then
         state.selected, state.req, state.make = d.rc, d.id, d.r.n
@@ -1055,7 +1116,7 @@ local function ClickRow(row)
         state.crafter = d.name
         Paint()
     elseif d.kind == "crprof" then
-        if state.query ~= "" then return end
+        if state.query ~= "" or GH.db.settings.crProf then return end
         GH.db.settings.crFold = GH.db.settings.crFold or {}
         local fold = GH.db.settings.crFold
         if IsShiftKeyDown() then
@@ -1069,8 +1130,121 @@ local function ClickRow(row)
     end
 end
 
+--------------------------------------------------------------------------------
+-- The dropdown row. items(true) = the list is opening (counts are worked out only then);
+-- without it just enough to name the current pick.
+--------------------------------------------------------------------------------
+local typeNames = {}
+local function ProfGet()
+    if state.tab == "crafters" then return GH.db.settings.crProf or "all" end
+    local f = state.f[state.tab]
+    return f and f.prof or "all"
+end
+local function ProfItems(open)
+    local cur = ProfGet()
+    if not open then return { { cur, cur == "all" and "All professions" or GH.ProfName(cur) } } end
+    local out = {}
+    if state.tab == "gaps" then
+        local seen = {}
+        local function Add(pid)
+            if seen[pid] then return end
+            seen[pid] = true
+            local list = GH.db.allRecipes[pid]
+            local n = list and I.GapCount(pid)
+            out[#out + 1] = { pid, GH.ProfName(pid), n and (n == 0 and "all known" or n .. " missing") or (I.ProfInfo(pid) and "not checked yet" or "no crafter") }
+        end
+        for _, pid in ipairs(GH.Prof.CRAFTS) do Add(pid) end
+        for pid in pairs(GH.db.allRecipes) do Add(pid) end
+        table.sort(out, function(a, b) return a[2] < b[2] end)
+    else
+        -- gathering professions have crafters but nothing to make
+        local pages = state.tab == "crafters"
+        for _, p in ipairs(I.Professions()) do
+            if pages or p.recipes > 0 then out[#out + 1] = { p.pid, p.name, ("%d %s"):format(p.crafters, p.crafters == 1 and "crafter" or "crafters") } end
+        end
+        table.insert(out, 1, { "all", "All professions" })
+    end
+    return out
+end
+local function TypeGet()
+    local f = state.f[state.tab]
+    return f and f.cat and f.cat.key or "all"
+end
+local function TypeItems(open)
+    local f = state.f[state.tab] or {}
+    if not open then return { { TypeGet(), f.cat and f.cat.name or "All types" } } end
+    local list = {}
+    if state.tab == "craft" then list = I.Search(state.query, f.prof, nil, f.spec)
+    elseif f.prof or state.query ~= "" then list = I.Gaps(f.prof, state.query, nil, state.gapSrc, f.spec) end
+    local out = { { "all", "All types", tostring(#list) } }
+    wipe(typeNames)
+    for _, g in ipairs(I.Types(list)) do
+        -- a group with a single type is one line
+        if #g.cats == 1 then
+            typeNames[g.key] = g.name
+            out[#out + 1] = { g.key, g.name, tostring(g.count) }
+        else
+            typeNames[g.key] = g.name
+            out[#out + 1] = { g.key, g.name, tostring(g.count) }
+            for _, c in ipairs(g.cats) do
+                typeNames[c.key] = c.name
+                out[#out + 1] = { c.key, "    " .. c.name, tostring(c.count) }
+            end
+        end
+    end
+    return out
+end
+local function SpecGet()
+    local f = state.f[state.tab]
+    return f and f.spec or "all"
+end
+local function SpecProf()
+    local pid = ProfGet()
+    return GH.Prof.SPECS[pid] and pid or nil
+end
+local function SpecItems(open)
+    local cur = SpecGet()
+    if not open then return { { cur, GH.Prof.SpecName(cur) or "Any specialization" } } end
+    local out = { { "all", "Any specialization" } }
+    local pid = SpecProf()
+    local f = state.f[state.tab]
+    for _, sp in ipairs(GH.Prof.SPECS[pid] or {}) do
+        local n, what
+        if state.tab == "crafters" then
+            n, what = #I.CrafterList(pid, state.query, nil, sp) - 1, "crafter"   -- the first line is the header
+        elseif state.tab == "gaps" then n, what = #I.Gaps(pid, state.query, f.cat and f.cat.key, state.gapSrc, sp), "item"
+        else n, what = #I.Search(state.query, pid, f.cat and f.cat.key, sp), "item" end
+        n = math.max(0, n)
+        out[#out + 1] = { sp, GH.Prof.SpecName(sp), n == 0 and "none yet" or ("%d %s%s"):format(n, what, n == 1 and "" or "s") }
+    end
+    return out
+end
+local function PaintFilters()
+    local tab = state.tab
+    local types = tab == "craft" or tab == "gaps"
+    local on = types or tab == "crafters"
+    frame.profDd:SetShown(on)
+    frame.typeDd:SetShown(types)
+    local spec = on and SpecProf() and true or false
+    frame.specDd:SetShown(spec)
+    if not on then return end
+    frame.profDd:Refresh()
+    if types then frame.typeDd:Refresh() end
+    if spec then
+        frame.specDd:ClearAllPoints()
+        frame.specDd:SetPoint("LEFT", types and frame.typeDd or frame.profDd, "RIGHT", 6, 0)
+        frame.specDd:Refresh()
+    end
+end
+
 local function PaintTabs()
     local page = GROUP[state.tab]
+    PaintFilters()
+    -- folding only means something with several professions listed
+    local fold = state.tab == "crafters" and not GH.db.settings.crProf and state.query == ""
+    frame.crCollapse:SetShown(fold)
+    frame.crExpand:SetShown(fold)
+    frame.guild:SetWidth(fold and (LIST_W - 8 - 170) or (LIST_W - 8))
     for key, b in pairs(frame.tabs) do b:SetSelected(key == page) end
     local n = GH.Requests.ForMe()
     frame.tabs.craft:SetLabel(n > 0 and ("Crafting |cffe8b54a" .. n .. "|r") or "Crafting")
@@ -1098,114 +1272,69 @@ function Paint()
         row.data = d
         if d then
             row:Show()
-            row.icon:Hide()
-            row.right:SetText("")
-            row.right:ClearAllPoints()
-            row.right:SetPoint("RIGHT", -4, 0)
+            row.icon:Hide(); row.dot:Hide(); row.band:Hide(); row.fold:Hide()
+            S.SetFont(row.text, 13)
+            S.SetFont(row.right, 11)
             row.text:ClearAllPoints()
-            row.text:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
-            row.text:SetPoint("LEFT", 8, 0)
-            S.SetFont(row.text, 12)
-            local selected = (d.kind == "recipe" and d.id == state.selected and not state.req) or (d.kind == "req" and d.id == state.req)
-                or (d.kind == "crafter" and d.name == state.crafter)
-            row.sel:SetShown(selected)
-            row:EnableMouse(d.kind ~= "header" and d.kind ~= "group" and d.kind ~= "gapnone" and d.kind ~= "gapwait")
-            row.band:Hide(); row.edge:Hide(); row.fold:Hide(); row.track:Hide(); row.bar:Hide()
-            S.SetFont(row.right, 10)
+            row.text:SetPoint("LEFT", 10, 0)
+            row.text:SetPoint("RIGHT", row.right, "LEFT", -18, 0)
+            row.sel:SetShown((d.kind == "recipe" and d.id == state.selected and not state.req) or (d.kind == "req" and d.id == state.req)
+                or (d.kind == "crafter" and state.crafter ~= nil and IsCrafter(d, state.crafter)))
             if d.kind == "crprof" then
-                row.band:Show(); row.edge:Show(); row.fold:Show()
+                row.band:Show()
+                local fixed = GH.db.settings.crProf or state.query ~= ""
+                row.fold:SetShown(not fixed)
                 row.fold:SetText(d.folded and "+" or "-")
-                S.SetFont(row.text, 12)
-                row.text:SetPoint("LEFT", 22, 0)
-                row.text:SetText(d.name:upper())
+                row.text:SetPoint("LEFT", fixed and 10 or 24, 0)
+                row.text:SetText(d.name)
                 row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
-                S.SetFont(row.right, 11)
                 row.right:SetText(("%d %s"):format(d.count, d.count == 1 and "crafter" or "crafters"))
-            elseif d.kind == "crafter" then
-                row.text:SetPoint("LEFT", 16, 1)
-                local extra = AltSuffix(d)
-                if d.chars and not d.altOf then extra = ("  |cffb3a78c+%d alt%s|r"):format(#d.chars - 1, #d.chars > 2 and "s" or "") end
-                local nm = GH.Short(d.name)
-                if d.online then
-                    local r, g, b = GH.ClassColor(d.name)
-                    nm = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), nm)
-                else
-                    nm = "|cffb3a78c" .. nm .. "|r"
-                end
-                row.text:SetText(nm .. extra)
-                local full = d.m > 0 and d.s >= d.m
-                local skill = (full and "|cff4fd66b" or "|cffe8b54a") .. d.s .. "|r"
-                if d.m > 0 then skill = skill .. ("|cffb3a78c / %d|r"):format(d.m) end
-                S.SetFont(row.right, 11)
-                row.right:SetPoint("RIGHT", -4, 1)
-                row.right:SetText(skill)
-                -- skill bar along the bottom of the line
-                if d.m > 0 then
-                    local w = row:GetWidth() - 20
-                    row.track:Show(); row.bar:Show()
-                    row.bar:SetWidth(math.max(1, w * math.min(1, d.s / d.m)))
-                    if full then row.bar:SetColorTexture(T.green[1], T.green[2], T.green[3], 0.8)
-                    else row.bar:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.65) end
-                end
-            elseif d.kind == "header" then
-                S.SetFont(row.text, 11)
-                row.text:SetText(d.name:upper())
-                row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
-            elseif d.kind == "group" then
-                S.SetFont(row.text, 11)
-                row.text:SetText(d.name)
-                row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
-            elseif d.kind == "prof" then
-                row.text:SetPoint("LEFT", 14, 0)
-                row.text:SetText(d.name)
-                row.text:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
-                row.right:SetText(("%d %s, best %d"):format(d.crafters, d.crafters == 1 and "crafter" or "crafters", d.best))
-            elseif d.kind == "gapprof" or d.kind == "gapnone" or d.kind == "gapwait" then
-                row.text:SetPoint("LEFT", 14, 0)
-                row.text:SetText(d.name)
-                local col = d.kind == "gapprof" and T.accent or T.text
-                row.text:SetTextColor(col[1], col[2], col[3])
-                row.right:SetText(d.right or "")
             elseif d.kind == "cat" then
-                row.text:SetPoint("LEFT", 14, 0)
+                row.band:Show(); row.fold:Show()
+                row.fold:SetText(d.folded and "+" or "-")
+                row.text:SetPoint("LEFT", 24, 0)
+                row.text:SetText(d.name)
+                row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
+                row.right:SetText(tostring(d.count))
+            elseif d.kind == "prof" then
+                row.icon:Show()
+                row.icon:SetTexture(GH.RosterPanel and GH.RosterPanel.ProfIcon(d.pid) or 134400)
+                row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
                 row.text:SetText(d.name)
                 row.text:SetTextColor(T.text[1], T.text[2], T.text[3])
-                row.right:SetText(tostring(d.count))
-            elseif d.kind == "back" and state.tab == "gaps" then
-                row.text:SetText(state.gapCat and ("< " .. GH.ProfName(state.gapProf)) or "< All professions")
-                row.text:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
-                row.right:SetText(state.gapCat and state.gapCat.name or GH.ProfName(state.gapProf))
-            elseif d.kind == "back" then
-                row.text:SetText((state.cat and state.prof) and ("< " .. GH.ProfName(state.prof)) or "< All professions")
-                row.text:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
-                row.right:SetText(state.cat and state.cat.name or GH.ProfName(state.prof))
+                row.right:SetText(("%d %s"):format(d.count, d.count == 1 and "item" or "items"))
+            elseif d.kind == "crafter" then
+                local r, g, b = 0.70, 0.65, 0.55
+                if d.online then r, g, b = GH.ClassColor(d.name) end
+                row.text:SetText(GH.Short(d.name) .. SpecTag(d.x) .. AltSuffix(d))
+                row.text:SetTextColor(r, g, b)
+                row.dot:SetShown(d.online)
+                row.right:SetText(d.m > 0 and ("%d / %d"):format(d.s, d.m) or tostring(d.s))
             else
-                local c = GH.db.recipes[d.kind == "req" and d.rc or d.id]
+                local rid = d.kind == "req" and d.rc or d.id
+                local c = GH.db.recipes[rid]
                 row.icon:Show()
-                row.icon:SetTexture(Icon(c and c.o, d.kind == "req" and d.rc or d.id))
-                row.text:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+                row.icon:SetTexture(Icon(c and c.o, rid))
+                row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
                 row.text:SetTextColor(QualityColor(c and c.o))
                 if d.kind == "req" then
                     local r = d.r
-                    row.text:SetText(("%dx %s"):format(r.n, d.name))
-                    local col = GH.Requests.IsActive(r) and "f0a04b" or "b3a78c"
-                    if r.st == "done" then col = "4fd66b" end
-                    row.right:SetText(("%s |cff%s%s|r"):format(GH.Short(r.by), col, STATE_SHORT[r.st] or r.st))
-                    if not GH.Requests.IsActive(r) then row.text:SetTextColor(0.70, 0.65, 0.55) end
+                    local active = GH.Requests.IsActive(r)
+                    row.text:SetText(r.n > 1 and ("%dx %s"):format(r.n, d.name) or d.name)
+                    local col = active and "f0a04b" or "b3a78c"
+                    if r.st == "done" then col = "58d873" end
+                    row.right:SetText(("|cff%s%s|r"):format(col, STATE_SHORT[r.st] or r.st))
+                    if not active then row.text:SetTextColor(0.70, 0.65, 0.55) end
                 elseif d.gap then
                     row.text:SetText(d.name)
-                    if state.gapCat and state.query == "" then
-                        row.right:SetText(d.src or "")
-                    else
-                        row.right:SetText(d.cat or "")
-                    end
+                    row.right:SetText(d.src or "")
                 else
                     row.text:SetText(d.name)
-                    local lv = (d.lvl and d.lvl > 1) and ("|cffd6c49e" .. d.lvl .. "|r  ") or ""
-                    if d.online > 0 then
-                        row.right:SetText(("%s|cff4fd66b%d|r/%d online"):format(lv, d.online, d.crafters))
+                    row.dot:SetShown(d.online > 0)
+                    if (GH.db.settings.craftSort or "name") ~= "name" then
+                        row.right:SetText((d.lvl or 0) > 1 and ("Level " .. d.lvl) or "")
                     else
-                        row.right:SetText(("%s|cffb3a78c0/%d online|r"):format(lv, d.crafters))
+                        row.right:SetText(("%d %s"):format(d.crafters, d.crafters == 1 and "crafter" or "crafters"))
                     end
                 end
             end
@@ -1232,27 +1361,36 @@ function Paint()
         frame.empty:SetText("You are not in a guild.")
     elseif state.tab == "options" then
         frame.empty:SetText("")
-    elseif state.tab == "gaps" and state.query ~= "" and n == 0 then
-        frame.empty:SetText("No unknown recipes match.")
-    elseif state.tab == "gaps" and state.gapProf and n <= 1 and state.gapSrc then
-        frame.empty:SetText("No unknown " .. GH.ProfName(state.gapProf) .. " recipes from: " .. state.gapSrc .. ".\n\nThe source dropdown next to the search box changes this.")
-    elseif state.tab == "gaps" and state.gapProf and n <= 1 then
-        frame.empty:SetText("Someone in the guild knows every " .. GH.ProfName(state.gapProf) .. " recipe.")
-    elseif state.tab == "gaps" then
+    elseif n > 0 then
         frame.empty:SetText("")
-    elseif n == 0 and state.tab == "crafters" and (state.query ~= "" or GH.db.settings.crProf) then
-        frame.empty:SetText("No crafters match.")
-    elseif n == 0 and state.tab == "requests" then
-        frame.empty:SetText((state.query ~= "" and "No requests match.") or ((GH.db.settings.reqFilter or "all") ~= "all" and "No requests here.\n\nThe dropdown next to the search box shows the rest.") or "No craft requests yet.\n\nPick an item on the Crafting tab and press Request." or "No requests match.")
-    elseif n == 0 and state.query == "" then
+    elseif state.tab == "gaps" then
+        local f = state.f.gaps
+        local name = f.prof and GH.ProfName(f.prof)
+        if state.query ~= "" then
+            frame.empty:SetText("No unknown recipes match.")
+        elseif not name then
+            frame.empty:SetText("No recipe lists yet.\n\nOpen a profession window once and its missing recipes show up here.")
+        elseif not GH.db.allRecipes[f.prof] then
+            frame.empty:SetText(I.ProfInfo(f.prof) and (name .. " is not checked yet.\n\nAnyone with " .. name .. " fills this in by opening their profession window once.")
+                or ("Nobody in the guild has " .. name .. " yet."))
+        elseif f.cat or f.spec or state.gapSrc then
+            frame.empty:SetText("Nothing missing here.\n\nThe dropdowns at the top show the rest.")
+        else
+            frame.empty:SetText("Someone in the guild knows every " .. name .. " recipe.")
+        end
+    elseif state.tab == "crafters" and (state.query ~= "" or GH.db.settings.crProf) then
+        frame.empty:SetText(state.f.crafters.spec and ("No " .. GH.Prof.SpecName(state.f.crafters.spec) .. " seen yet.\n\nSpecializations come from guildmates on Guild Hall 1.7.0 or newer.") or "No crafters match.")
+    elseif state.tab == "requests" then
+        frame.empty:SetText((state.query ~= "" and "No requests match.") or ((GH.db.settings.reqFilter or "all") ~= "all" and "No requests here.\n\nThe dropdown in the search box shows the rest.")
+            or "No craft requests yet.\n\nPick something under Items we can make and press Request this craft.")
+    elseif state.tab == "craft" and not next(byRecipe) or state.tab == "crafters" then
         frame.empty:SetText("No crafters yet.\n\nOpen each of your profession windows once so the addon can read your recipes. Guildmates who run Cys's Guild Hall show up here as they log in.")
-    elseif state.tab == "craft" and GH.db.settings.craftSort == "mine" and (state.query ~= "" or state.cat)
-        and not (list[1] and list[1].kind == "recipe" or list[2] and list[2].kind == "recipe") then
-        frame.empty:SetText("Nothing here for your level.\n\nThe dropdown next to the search box shows all levels.")
-    elseif n == 0 then
+    elseif state.tab == "craft" and GH.db.settings.craftSort == "mine" then
+        frame.empty:SetText("Nothing here for your level.\n\nThe dropdown in the search box shows all levels.")
+    elseif state.query ~= "" then
         frame.empty:SetText("Nobody in the guild can make that yet.")
     else
-        frame.empty:SetText("")
+        frame.empty:SetText("Nothing here.\n\nThe dropdowns at the top show the rest.")
     end
     PaintTabs()
     PaintDetail()
@@ -1305,18 +1443,18 @@ function PaintDetail()
             d.watermark:SetAlpha(0.02)
             return
         end
-        d.hint:SetText("Pick a crafter to see all their professions,\nskill levels and how many recipes they know.\n\nSkill levels come from guildmates running\nCys's Guild Hall, read when they open a profession.")
+        d.hint:SetText("Pick a crafter to see all their professions.")
         d.hint:Show()
         d.watermark:SetAlpha(0.065)
         return
     end
     if not id then
         d.box:Hide()
-        local hint = "Search for an item, or pick a profession\nor item type, to see who can make it."
+        local hint = state.f.craft.prof and "Pick an item to see who can make it." or "Pick a profession to see what the guild can make,\nor search for an item."
         if state.tab == "requests" then
-            hint = "Pick a request to see its reagents\nand what you can do with it."
+            hint = "Requests show their materials here,\nand what you can do with them."
         elseif state.tab == "gaps" then
-            hint = "Pick a profession to see the recipes\nnobody in the guild knows yet.\n\nRecipe lists come from your own characters:\nopen a profession window once to check it."
+            hint = "Pick a recipe to see where it is learned."
         end
         d.hint:SetText(hint)
         d.hint:Show()
@@ -1334,7 +1472,9 @@ function PaintDetail()
     local crafters = I.Crafters(id)
     local pid = c.p or (crafters[1] and crafters[1].pid)
     local sub = pid and GH.ProfName(pid) or ""
-    if (c.q or 1) > 1 then sub = sub .. ("  -  makes %d"):format(c.q) end
+    if (c.q or 1) > 1 then sub = sub .. (", makes %d"):format(c.q) end
+    local spec = GH.Prof.SpecName(I.SpecOf(id))
+    if spec then sub = sub .. "  |cff9cc4ff" .. spec .. " only|r" end
     local canSwitch = req and req.by == GH.Me() and GH.Requests.IsActive(req) and true or false
     if req then
         sub = ("Requested by %s, %s"):format(GH.Short(req.by), Ago(req.at))
@@ -1357,23 +1497,32 @@ function PaintDetail()
         d.sub:SetPoint("RIGHT", d.box, "RIGHT", -12, 0)
     end
 
+    -- the materials box is as tall as its lines; the crafter list gets the room that is left
+    local reagents = c.r or {}
+    local fieldH = #reagents > 0 and math.min(#reagents, REAGENT_ROWS) * LINE_H + 8 or 1
+    local room = (d.panel:GetHeight() or 0) - 182 - fieldH
+    local lines = math.max(2, math.min(CRAFTER_ROWS, math.floor(room / LINE_H)))
+
     -- crafters: a scroll list (wheel or the thin bar), back to the top for a new recipe
     if d.crFor ~= id then d.crFor, d.crOff = id, 0 end
-    local crMax = math.max(0, #crafters - CRAFTER_ROWS)
+    local crMax = math.max(0, #crafters - lines)
     d.crOff = math.max(0, math.min(d.crOff or 0, crMax))
     d.crMax = crMax
-    d.crSb:Update(d.crOff, crMax, CRAFTER_ROWS, math.max(1, #crafters))
     for i = 1, CRAFTER_ROWS do
         local r = d.crafters[i]
-        local cr = crafters[d.crOff + i]
+        local cr = i <= lines and crafters[d.crOff + i]
         if cr then
             r:Show()
+            r:SetPoint("RIGHT", d.box, "RIGHT", crMax > 0 and -24 or -12, 0)
             r.dot:SetColorTexture(cr.online and T.green[1] or 0.35, cr.online and T.green[2] or 0.35, cr.online and T.green[3] or 0.35)
             local cr_r, cr_g, cr_b = GH.ClassColor(cr.name)
             if not cr.online then cr_r, cr_g, cr_b = 0.70, 0.65, 0.55 end
-            r.text:SetText(GH.Short(cr.name) .. AltSuffix(cr))
+            r.text:SetText(GH.Short(cr.name) .. SpecTag(cr.x) .. AltSuffix(cr))
             r.text:SetTextColor(cr_r, cr_g, cr_b)
-            r.right:SetText(cr.m > 0 and ("%d / %d"):format(cr.s, cr.m) or tostring(cr.s))
+            local wt = WhisperTarget(cr)
+            r.wh:SetShown(wt and true or false)
+            r.right:SetShown(not wt)
+            r.right:SetText(LastOn(cr.name))
             r.data = cr
         else
             r.data = nil
@@ -1385,11 +1534,11 @@ function PaintDetail()
         -- nobody can make it: show where the recipe is learned instead
         d.cLabel:SetText("Where to learn it")
         d.crSb:Hide()
-        local lines = GH.Prof.SourceLines(c)
-        if lines then
+        local srcLines = GH.Prof.SourceLines(c)
+        if srcLines then
             -- trainers / vendors you visited, Dungeon Journal drops, then the game's own source text
-            if type(c.src) == "string" and c.src ~= "" then lines[#lines + 1] = c.src end
-            d.src:SetText(table.concat(lines, "\n"))
+            if type(c.src) == "string" and c.src ~= "" then srcLines[#srcLines + 1] = c.src end
+            d.src:SetText(table.concat(srcLines, "\n"))
             d.src:SetTextColor(T.text[1], T.text[2], T.text[3])
         elseif c.src == nil then
             -- ask guildmates who read it; nobody answering means nobody has read it yet
@@ -1415,21 +1564,25 @@ function PaintDetail()
             d.src:SetText(("|cff4fd66bIn the guild bank|r (seen %s)\n"):format(Ago(seen)) .. (d.src:GetText() or ""))
         end
     else
-        d.cLabel:SetText(#crafters > CRAFTER_ROWS and ("Can make it (%d)"):format(#crafters) or "Can make it")
+        d.cLabel:SetText(#crafters > lines and ("Who can make it (%d)"):format(#crafters) or "Who can make it")
     end
     -- Reagents sit right under the last crafter line (or the source text): no empty gap
     local used
     if #crafters == 0 then
-        used = math.max(18, math.min(CRAFTER_ROWS * 18, math.ceil(d.src:GetStringHeight() or 0)))
+        used = math.max(18, math.min(lines * LINE_H, math.ceil(d.src:GetStringHeight() or 0)))
+        d.src:SetHeight(used)
     else
-        used = math.min(#crafters, CRAFTER_ROWS) * 18
+        used = math.min(#crafters, lines) * LINE_H
     end
     d.crBox:SetHeight(used)
+    if #crafters > 0 then d.crSb:Update(d.crOff, crMax, lines, #crafters) end
+    d.field:SetHeight(fieldH)
+    d.field:SetShown(#reagents > 0)
     d.rLabel:ClearAllPoints()
-    d.rLabel:SetPoint("TOPLEFT", d.cLabel, "BOTTOMLEFT", 0, -20 - used)
+    d.rLabel:SetPoint("TOPLEFT", d.cLabel, "BOTTOMLEFT", 0, -18 - used)
     -- requests: who brings the reagents
     local mFrom = req and GH.Requests.MatsFrom and select(2, GH.Requests.MatsFrom(req))
-    d.rLabel:SetText(mFrom and ("Reagents  |cffd6c49efrom " .. mFrom .. "|r") or "Reagents")
+    d.rLabel:SetText(mFrom and ("Materials  |cffd6c49efrom " .. mFrom .. "|r") or "Materials")
 
     -- reagents: have (bags + bank) / need
     local make = state.make
@@ -1438,7 +1591,6 @@ function PaintDetail()
     d.plus:SetShown(not req)
     d.makeLabel:SetText(req and "Quantity" or "Make")
     d.mats:SetShown(req and req.by == GH.Me() and req.cr and req.cr ~= GH.Me() and GH.Requests.IsActive(req) and req.st ~= "open" and true or false)
-    local reagents = c.r or {}
     local missing, bankCovers = 0, 0
     for i = 1, REAGENT_ROWS do
         local r = d.reagents[i]
@@ -1454,9 +1606,9 @@ function PaintDetail()
             r.text:SetTextColor(QualityColor(rid))
             -- what the guild bank holds (shared by whoever opened it last)
             local gb = GH.Bank and GH.Bank.Count(rid) or 0
-            local gbText = gb > 0 and ("|cff6fb7ffGB %d|r  "):format(gb) or ""
+            local gbText = gb > 0 and ("|cff6fb7ffBank %d|r    "):format(gb) or ""
             if have >= need then
-                r.right:SetText(gbText .. ("|cff4fd66b%d|r / %d"):format(have, need))
+                r.right:SetText(gbText .. ("|cff58d873%d|r / %d"):format(have, need))
             else
                 r.right:SetText(gbText .. ("|cfff0a04b%d|r / %d"):format(have, need))
                 missing = missing + 1
@@ -1477,14 +1629,14 @@ function PaintDetail()
     end
     d.shop:SetShown(not req and missing > 0 and GH.Mats and GH.Mats.ShopAdd and true or false)
     if #reagents == 0 then
-        d.status:SetText((c.o or c.n) and "No reagents known for this recipe." or "Recipe details not available yet.")
+        d.status:SetText((c.o or c.n) and "No materials known for this recipe." or "Recipe details not available yet.")
         d.status:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     elseif missing == 0 then
         d.status:SetText("You have everything for this (bags + bank).")
         d.status:SetTextColor(T.green[1], T.green[2], T.green[3])
     else
         local gbNote = bankCovers > 0 and (" The guild bank has enough of %d."):format(bankCovers) or ""
-        d.status:SetText(("You are missing %d of %d reagents."):format(missing, #reagents) .. gbNote)
+        d.status:SetText(("You are missing %d of %d materials."):format(missing, #reagents) .. gbNote)
         d.status:SetTextColor(T.warn[1], T.warn[2], T.warn[3])
     end
 
@@ -1515,7 +1667,7 @@ function PaintDetail()
         end
         SetButton(d.btnB, nil)
     elseif knowPid and missing == 0 and #reagents > 0 then
-        d.actText:SetText("You know this: take the reagents out of your bank to craft it.")
+        d.actText:SetText("You know this: take the materials out of your bank to craft it.")
         d.actText:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
         SetButton(d.btnA, nil)
         SetButton(d.btnB, nil)
@@ -1526,9 +1678,9 @@ function PaintDetail()
         SetButton(d.btnB, nil)
     else
         local set = GH.db.settings
-        d.actText:SetText(GH.Guild() and "Ask the guild:" or "")
+        d.actText:SetText("")
         d.actText:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-        SetButton(d.btnA, GH.Guild() and { ("Request %dx"):format(make), function()
+        SetButton(d.btnA, GH.Guild() and { make > 1 and ("Request %d of these"):format(make) or "Request this craft", function()
             local r = GH.Requests.New(id, state.make, set.delivery)
             if r then
                 state.req = r.id
@@ -1560,8 +1712,20 @@ function SetTab(tab)
         state.selected = nil
         state.lastList = tab
     end
+    -- a search belongs to the view it was typed in: its dropdowns come back
+    Unsearch(state.f[state.tab])
+    state.query = ""
     state.tab = tab
-    state.offset = 0
+    state.offset, state.pin = 0, nil
+    if tab == "gaps" and not state.f.gaps.prof then
+        -- starts on the profession last looked at, else the first one with a list
+        local want = state.f.craft.prof
+        if not (want and GH.db.allRecipes[want]) then
+            want = nil
+            for _, pid in ipairs(GH.Prof.CRAFTS) do if GH.db.allRecipes[pid] then want = pid; break end end
+        end
+        state.f.gaps.prof = want
+    end
     if tab == "craft" or tab == "gaps" then state.req = nil end
     frame.options:SetShown(tab == "options")
     if frame.home then frame.home:SetShown(tab == "home") end
@@ -1573,23 +1737,17 @@ function SetTab(tab)
     frame.srcBtn:SetShown(tab == "gaps")
     frame.lvlBtn:SetShown(tab == "craft")
     frame.reqBtn:SetShown(tab == "requests")
-    frame.crBtn:SetShown(tab == "crafters")
     frame.guild:SetShown(tab == "craft" or tab == "crafters" or tab == "requests" or tab == "gaps")
-    frame.crCollapse:SetShown(tab == "crafters")
-    frame.crExpand:SetShown(tab == "crafters")
-    frame.guild:SetWidth(tab == "crafters" and (LIST_W - 8 - 170) or (LIST_W - 8))
     if tab ~= "crafters" and frame.crDetail then frame.crDetail:Hide() end
     local inset = 6
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
-    elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10
-    elseif tab == "crafters" then inset = frame.crBtn:GetWidth() + 10 end
+    elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10 end
+    -- requests have no dropdown row: the right side starts at the top
+    frame.detail.panel:SetPoint("TOPLEFT", frame.search, tab == "requests" and "TOPRIGHT" or "BOTTOMRIGHT", 10, tab == "requests" and 0 or -8)
     frame.search:SetTextInsets(22, inset, 0, 0)
     if not (tab == "craft" or tab == "crafters" or tab == "requests" or tab == "gaps") then frame.search:ClearFocus() end
-    if frame.search:GetText() ~= "" then
-        frame.search:SetText("")   -- rebuilds through OnTextChanged
-    else
-        Rebuild()
-    end
+    if frame.search:GetText() ~= "" then frame.search:SetText("") end
+    Rebuild()
     frame.search.hint:SetText(HintText())
 end
 
@@ -2127,7 +2285,7 @@ end
 --------------------------------------------------------------------------------
 -- Crafters tab: detail for one player (every character of theirs, every profession)
 --------------------------------------------------------------------------------
-local CR_LINES = 14
+local CR_LINES = 13
 
 local function BuildCrafter()
     local T = S.T()
@@ -2149,8 +2307,8 @@ local function BuildCrafter()
     p.lines = {}
     for i = 1, CR_LINES do
         local l = CreateFrame("Button", nil, p)
-        l:SetHeight(20)
-        l:SetPoint("TOPLEFT", 12, -58 - (i - 1) * 20)
+        l:SetHeight(LINE_H)
+        l:SetPoint("TOPLEFT", 12, -58 - (i - 1) * LINE_H)
         l:SetPoint("RIGHT", p, "RIGHT", -12, 0)
         l.hl = S.Tex(l, "BACKGROUND", T.cardHover)
         l.hl:SetAllPoints()
@@ -2173,7 +2331,7 @@ local function BuildCrafter()
             local pid = b.pid
             SetTab("craft")
             I.Build()
-            SetFilter(profs[pid] and pid or nil, nil)
+            SetFilter(profs[pid] and next(profs[pid].recipes) and pid or nil)
         end)
         p.lines[i] = l
     end
@@ -2236,16 +2394,16 @@ function PaintCrafter()
             Line(ColorName(n) .. "  |cffd6c49e" .. tag .. "|r", GH.IsOnline(n) and "|cff4fd66bonline|r" or "", nil, 1, 1, 1)
         end
         local list = {}
-        for pid, pr in pairs(g.members[n].profs) do list[#list + 1] = { pid = pid, s = pr.s or 0, m = pr.m or 0, r = #(pr.r or {}) } end
+        for pid, pr in pairs(g.members[n].profs) do list[#list + 1] = { pid = pid, s = pr.s or 0, m = pr.m or 0, r = #(pr.r or {}), x = pr.x } end
         table.sort(list, function(a, b)
             if a.s ~= b.s then return a.s > b.s end
             return GH.ProfName(a.pid) < GH.ProfName(b.pid)
         end)
         for _, e in ipairs(list) do
             local full = e.m > 0 and e.s >= e.m
-            local skill = (full and "|cff4fd66b" or "|cffe8b54a") .. e.s .. "|r" .. (e.m > 0 and ("|cffb3a78c / " .. e.m .. "|r") or "")
+            local skill = (full and "|cff58d873" or "|cfff4f1ea") .. e.s .. "|r" .. (e.m > 0 and ("|cffb3a78c / " .. e.m .. "|r") or "")
             local rec = e.r > 0 and ("|cffb3a78c%d recipe%s|r   "):format(e.r, e.r == 1 and "" or "s") or ""
-            Line(GH.ProfName(e.pid), rec .. skill, e.pid, T.accent[1], T.accent[2], T.accent[3])
+            Line(GH.ProfName(e.pid) .. SpecTag(e.x), rec .. skill, e.pid, T.text[1], T.text[2], T.text[3])
         end
     end
     for j = i + 1, CR_LINES do p.lines[j]:Hide(); p.lines[j].pid = nil end
@@ -2425,8 +2583,8 @@ local function Build()
         GameTooltip:SetText("Level", 1, 1, 1)
         GameTooltip:AddLine("A-Z: by name.", SOFT[1], SOFT[2], SOFT[3], true)
         GameTooltip:AddLine("By level: the level needed to use or equip it, lowest first.", SOFT[1], SOFT[2], SOFT[3], true)
-        GameTooltip:AddLine("Up to my level: only what you can use now, highest first.", SOFT[1], SOFT[2], SOFT[3], true)
-        GameTooltip:AddLine("Works on search results and item types.", SOFT[1], SOFT[2], SOFT[3], true)
+        GameTooltip:AddLine("Up to my level: only what you can use now, highest first. Works in every category.", SOFT[1], SOFT[2], SOFT[3], true)
+        GameTooltip:AddLine("Level is the one needed to use or equip the item.", SOFT[1], SOFT[2], SOFT[3], true)
         GameTooltip:Show()
     end)
     lvlBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2453,34 +2611,50 @@ local function Build()
     reqBtn:Hide()
     frame.reqBtn = reqBtn
 
-    -- Crafters: one profession or all
-    local crBtn = S.Dropdown(search, 110, 18, function()
-        local list = { { "all", "All professions" } }
-        for _, pid in ipairs(I.CrafterProfs()) do list[#list + 1] = { pid, GH.ProfName(pid) } end
-        return list
-    end, function() return GH.db.settings.crProf or "all" end, function(v)
-        GH.db.settings.crProf = (v ~= "all") and v or nil
-        state.offset = 0
-        Rebuild()
+    -- Profession, item type and specialization: a row of dropdowns right of the search box
+    local profDd = S.Dropdown(frame, 148, 24, ProfItems, ProfGet, function(v)
+        local pid = v ~= "all" and v or nil
+        if state.tab == "crafters" then
+            if GH.db.settings.crProf ~= pid then state.f.crafters.spec = nil end
+            GH.db.settings.crProf = pid
+            state.offset = 0
+            Rebuild()
+        else
+            SetFilter(pid)
+        end
     end)
-    crBtn:SetPoint("RIGHT", search, "RIGHT", -3, 0)
-    crBtn:HookScript("OnEnter", function(b)
+    profDd:SetPoint("LEFT", search, "RIGHT", 10, 0)
+    local typeDd = S.Dropdown(frame, 156, 24, TypeItems, TypeGet, function(v)
+        local f = state.f[state.tab]
+        SetFilter(f.prof, typeNames[v] and { key = v, name = typeNames[v] } or nil, f.spec)
+    end)
+    typeDd:SetPoint("LEFT", profDd, "RIGHT", 6, 0)
+    local specDd = S.Dropdown(frame, 150, 24, SpecItems, SpecGet, function(v)
+        local f = state.f[state.tab]
+        local sp = v ~= "all" and v or nil
+        if state.tab == "crafters" then
+            f.spec, state.offset = sp, 0
+            Rebuild()
+        else
+            SetFilter(f.prof, f.cat, sp)
+        end
+    end)
+    specDd:HookScript("OnEnter", function(b)
         GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Profession", 1, 1, 1)
-        GameTooltip:AddLine("Show every profession, or just one.", SOFT[1], SOFT[2], SOFT[3], true)
+        GameTooltip:SetText("Specialization", 1, 1, 1)
+        GameTooltip:AddLine(state.tab == "crafters" and "Show only crafters with this specialization." or "Show only what this specialization alone can make.", SOFT[1], SOFT[2], SOFT[3], true)
         GameTooltip:Show()
     end)
-    crBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
-    crBtn:Hide()
-    frame.crBtn = crBtn
+    specDd:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.profDd, frame.typeDd, frame.specDd = profDd, typeDd, specDd
 
     -- list
     local listBox = S.Panel(frame, T.field)
-    listBox:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -6)
+    listBox:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -8)
     listBox:SetSize(LIST_W, ROWS * ROW_H + 4)
     -- guild name under the list (the header has no room for it next to the tabs)
     frame.guild = S.Text(frame, 12, T.brand)
-    frame.guild:SetPoint("TOPLEFT", listBox, "BOTTOMLEFT", 4, -12)
+    frame.guild:SetPoint("TOPLEFT", listBox, "BOTTOMLEFT", 4, -10)
     frame.guild:SetWidth(LIST_W - 8)
     frame.guild:SetJustifyH("LEFT")
     frame.guild:SetWordWrap(false)
@@ -2492,7 +2666,7 @@ local function Build()
         Rebuild()
     end
     frame.crCollapse = S.Button(frame, 78, 20, "Collapse all")
-    frame.crCollapse:SetPoint("TOPRIGHT", listBox, "BOTTOMRIGHT", 0, -8)
+    frame.crCollapse:SetPoint("TOPRIGHT", listBox, "BOTTOMRIGHT", 0, -7)
     frame.crCollapse:SetScript("OnClick", function() FoldAll(true) end)
     frame.crExpand = S.Button(frame, 78, 20, "Expand all")
     frame.crExpand:SetPoint("RIGHT", frame.crCollapse, "LEFT", -6, 0)
@@ -2518,29 +2692,23 @@ local function Build()
         row.sel:SetAllPoints()
         row.sel:Hide()
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(16, 16)
-        row.icon:SetPoint("LEFT", 6, 0)
+        row.icon:SetSize(20, 20)
+        row.icon:SetPoint("LEFT", 7, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.right = S.Text(row, 10, SOFT, "RIGHT")
-        row.right:SetPoint("RIGHT", -4, 0)
-        row.text = S.Text(row, 12, T.text)
+        row.right = S.Text(row, 11, SOFT, "RIGHT")
+        row.right:SetPoint("RIGHT", -8, 0)
+        -- green = someone who can make it is online
+        row.dot = S.Tex(row, "ARTWORK", T.green)
+        row.dot:SetSize(6, 6)
+        row.dot:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
+        row.text = S.Text(row, 13, T.text)
         row.text:SetWordWrap(false)
-        -- Crafters tab: profession header band + fold sign, skill bar under each crafter
-        row.band = S.Tex(row, "BACKGROUND", { T.brand[1], T.brand[2], T.brand[3], 0.09 })
+        -- Crafters: profession header band + fold sign
+        row.band = S.Tex(row, "BACKGROUND", { T.brand[1], T.brand[2], T.brand[3], 0.05 })
         row.band:SetAllPoints()
-        row.edge = S.Tex(row, "ARTWORK", { T.brand[1], T.brand[2], T.brand[3], 0.9 })
-        row.edge:SetPoint("TOPLEFT"); row.edge:SetPoint("BOTTOMLEFT"); row.edge:SetWidth(2)
         row.fold = S.Text(row, 14, T.brand, "CENTER")
-        row.fold:SetPoint("LEFT", 6, 0)
+        row.fold:SetPoint("LEFT", 8, 0)
         row.fold:SetWidth(12)
-        row.track = S.Tex(row, "ARTWORK", { 1, 1, 1, 0.07 })
-        row.track:SetPoint("BOTTOMLEFT", 16, 2)
-        row.track:SetPoint("BOTTOMRIGHT", -4, 2)
-        row.track:SetHeight(2)
-        row.bar = S.Tex(row, "OVERLAY", T.brand)
-        row.bar:SetPoint("BOTTOMLEFT", 16, 2)
-        row.bar:SetHeight(2)
-        row.band:Hide(); row.edge:Hide(); row.fold:Hide(); row.track:Hide(); row.bar:Hide()
         row.listRow = true
         row:SetScript("OnClick", ClickRow)
         row:SetScript("OnEnter", function(r)
@@ -2548,6 +2716,7 @@ local function Build()
             local dd = r.data
             if dd and dd.kind == "crafter" then CrafterTip(r); return end
             if dd and dd.kind == "crprof" then
+                if GH.db.settings.crProf then return end
                 GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
                 GameTooltip:SetText(dd.name, 1, 1, 1)
                 if state.query ~= "" then
@@ -2600,7 +2769,7 @@ local function Build()
     local d = {}
     frame.detail = d
     local box = S.Panel(frame, T.card)
-    box:SetPoint("TOPLEFT", search, "TOPRIGHT", 10, 0)
+    box:SetPoint("TOPLEFT", search, "BOTTOMRIGHT", 10, -8)
     box:SetPoint("BOTTOMRIGHT", -10, 10)
     d.watermark = S.Watermark(box)
     d.watermark:ClearAllPoints()
@@ -2663,13 +2832,13 @@ local function Build()
     d.prepBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
     d.prepBtn:Hide()
 
-    local cLabel = Label(inner, "Can make it")
+    local cLabel = Label(inner, "Who can make it")
     cLabel:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -12)
     -- the crafter rows sit in a box that scrolls with the mouse wheel
     local crBox = CreateFrame("Frame", nil, inner)
     crBox:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -4)
     crBox:SetPoint("RIGHT", inner, "RIGHT", -12, 0)
-    crBox:SetHeight(CRAFTER_ROWS * 18)
+    crBox:SetHeight(CRAFTER_ROWS * LINE_H)
     crBox:EnableMouseWheel(true)
     crBox:SetScript("OnMouseWheel", function(_, delta)
         if (d.crMax or 0) <= 0 then return end
@@ -2686,12 +2855,12 @@ local function Build()
     d.crafters = {}
     for i = 1, CRAFTER_ROWS do
         local r = CreateFrame("Button", nil, crBox)
-        r:SetHeight(18)
+        r:SetHeight(LINE_H)
         r.hl = S.Tex(r, "BACKGROUND", T.cardHover)
         r.hl:SetAllPoints()
         r.hl:Hide()
-        r:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -4 - (i - 1) * 18)
-        r:SetPoint("RIGHT", inner, "RIGHT", -24, 0)
+        r:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -4 - (i - 1) * LINE_H)
+        r:SetPoint("RIGHT", inner, "RIGHT", -22, 0)
         r:EnableMouseWheel(true)
         r:SetScript("OnMouseWheel", function(_, delta) crBox:GetScript("OnMouseWheel")(crBox, delta) end)
         r.dot = r:CreateTexture(nil, "ARTWORK")
@@ -2700,12 +2869,14 @@ local function Build()
         r.text = S.Text(r, 12, T.text)
         r.text:SetPoint("LEFT", r.dot, "RIGHT", 8, 0)
         r.right = S.Text(r, 11, SOFT, "RIGHT")
-        r.right:SetPoint("RIGHT")
-        r.wh = S.Text(r, 10, T.accent, "RIGHT")
-        r.wh:SetPoint("RIGHT", r.right, "LEFT", -10, 0)
-        r.wh:SetText("Whisper")
-        r.wh:Hide()
-        r.text:SetPoint("RIGHT", r.wh, "LEFT", -6, 0)
+        r.right:SetPoint("RIGHT", -4, 0)
+        r.wh = S.Button(r, 62, 18, "Whisper")
+        r.wh:SetPoint("RIGHT")
+        r.wh:SetScript("OnClick", function()
+            local wt = r.data and WhisperTarget(r.data)
+            if wt then Whisper(wt) end
+        end)
+        r.text:SetPoint("RIGHT", -68, 0)
         r.text:SetWordWrap(false)
         r:SetScript("OnEnter", CrafterTip)
         r:SetScript("OnLeave", CrafterLeave)
@@ -2714,7 +2885,7 @@ local function Build()
             if wt then Whisper(wt) end
         end)
         local hit = CreateFrame("Frame", nil, r)
-        hit:SetSize(14, 18)
+        hit:SetSize(14, LINE_H)
         hit:SetPoint("LEFT", -2, 0)
         hit:EnableMouse(true)
         hit:SetScript("OnEnter", DotTip)
@@ -2728,14 +2899,14 @@ local function Build()
     d.src = S.Text(inner, 12, T.text)
     d.src:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -6)
     d.src:SetPoint("RIGHT", inner, "RIGHT", -12, 0)
-    d.src:SetHeight(CRAFTER_ROWS * 18)
+    d.src:SetHeight(CRAFTER_ROWS * LINE_H)
     d.src:SetJustifyV("TOP")
     d.src:SetSpacing(2)
     d.src:Hide()
 
-    local rLabel = Label(inner, "Reagents")
+    local rLabel = Label(inner, "Materials")
     d.rLabel = rLabel
-    rLabel:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -20 - CRAFTER_ROWS * 18)
+    rLabel:SetPoint("TOPLEFT", cLabel, "BOTTOMLEFT", 0, -18 - CRAFTER_ROWS * LINE_H)
     -- your claimed request: reopen the materials pop-up (crafter's counts)
     d.mats = S.Button(inner, 104, 18, "Crafter's counts")
     d.mats:SetPoint("LEFT", rLabel, "RIGHT", 10, 0)
@@ -2770,17 +2941,18 @@ local function Build()
     minus:SetScript("OnClick", function() state.make = math.max(1, state.make - 1); PaintDetail() end)
 
     local field = S.Panel(inner, T.field)
+    d.field = field
     field:SetPoint("TOPLEFT", rLabel, "BOTTOMLEFT", 0, -6)
     field:SetPoint("RIGHT", inner, "RIGHT", -12, 0)
-    field:SetHeight(REAGENT_ROWS * 20 + 8)
+    field:SetHeight(REAGENT_ROWS * LINE_H + 8)
     d.reagents = {}
     for i = 1, REAGENT_ROWS do
         local r = CreateFrame("Button", nil, field)
-        r:SetHeight(20)
-        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * 20)
+        r:SetHeight(LINE_H)
+        r:SetPoint("TOPLEFT", 6, -4 - (i - 1) * LINE_H)
         r:SetPoint("RIGHT", field, "RIGHT", -8, 0)
         r.icon = r:CreateTexture(nil, "ARTWORK")
-        r.icon:SetSize(16, 16)
+        r.icon:SetSize(18, 18)
         r.icon:SetPoint("LEFT")
         r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         r.right = S.Text(r, 11, T.text, "RIGHT")
@@ -2964,18 +3136,16 @@ end
 function W.OpenCrafter(full)
     GH.db.settings.crProf = nil
     W.Open(nil, "crafters")
-    frame.crBtn:Refresh()
-    state.crafter = full
-    frame.search:SetText(GH.Short(full))
+    state.crafter, state.f.crafters.spec = full, nil
+    SetSearch(GH.Short(full))
     Paint()
 end
 function W.OpenCrafters(pid)
     GH.db.settings.crProf = pid
     if GH.db.settings.crFold then GH.db.settings.crFold[pid] = nil end
     W.Open(nil, "crafters")
-    if frame.search:GetText() ~= "" then frame.search:SetText("") end
-    frame.crBtn:Refresh()
-    state.crafter = nil
+    SetSearch("")
+    state.crafter, state.f.crafters.spec = nil, nil
     Rebuild()
 end
 
@@ -2985,9 +3155,9 @@ function W.OpenProfession(pid)
     if not frame then Build() end
     frame:Show()
     if state.tab ~= "craft" then SetTab("craft") end
-    if frame.search:GetText() ~= "" then frame.search:SetText("") end
+    SetSearch("")
     I.Build()
-    SetFilter(pid and profs[pid] and pid or nil, nil)
+    SetFilter(pid and profs[pid] and pid or nil)
 end
 
 -- open the Crafting tab on one recipe (Bank tab "Request a craft")
@@ -2996,10 +3166,12 @@ function W.OpenRecipe(recipeID, query)
     if not frame then Build() end
     frame:Show()
     if state.tab ~= "craft" then SetTab("craft") end
-    state.prof, state.cat = nil, nil
-    if query and frame.search:GetText() ~= query then frame.search:SetText(query) end
-    state.selected, state.req = recipeID, nil
-    Paint()
+    SetSearch("")
+    SetFilter(nil)
+    SetSearch(query or "")
+    state.selected, state.req, state.make = recipeID, nil, 1
+    state.pin, state.picked = recipeID, true
+    Rebuild()
 end
 
 function W.Open(query, tab)
@@ -3009,17 +3181,9 @@ function W.Open(query, tab)
     if tab and tab ~= state.tab then SetTab(tab) end
     if query then
         if state.tab ~= "craft" then SetTab("craft") end
-        state.prof, state.cat = nil, nil
-        frame.search.hint:SetText(HintText())
-        frame.search:SetText(query)   -- fires OnTextChanged -> search
-        -- one result: show it right away
-        local only
-        for _, r in ipairs(state.results) do
-            if r.kind == "recipe" then
-                if only then only = nil; break end
-                only = r
-            end
-        end
-        if only then state.selected, state.req = only.id, nil; Paint() end
+        -- the first match is picked by itself
+        SetSearch("")
+        SetFilter(nil)
+        SetSearch(query)
     end
 end

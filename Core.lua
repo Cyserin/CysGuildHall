@@ -763,7 +763,7 @@ GH.On("ADDON_LOADED", function(name)
     db.allRev = db.allRev or {}     -- [profID] = revision of that full list (shared with the guild)
     for pid in pairs(db.allRecipes) do db.allRev[pid] = db.allRev[pid] or GetServerTime() end
     db.acct = db.acct or (GH.To36(math.random(100000000, 2000000000)))  -- this account's id (main + alts link)
-    db.guilds = db.guilds or {}     -- [guildKey] = { members = { [full] = { rev, profs = { [profID] = { s, m, r = {recipeIDs} } } } } }
+    db.guilds = db.guilds or {}     -- [guildKey] = { members = { [full] = { rev, profs = { [profID] = { s, m, r = {recipeIDs}, x = spec } } } } }
     GH.db = db
     GH.Fire("LOADED")
 end)
@@ -841,7 +841,8 @@ local function Check()
         local me = g.members[GH.Me()]
         if me then
             for pid, p in pairs(me.profs or {}) do
-                print(("  you: %s (%d) %d/%d, %d recipes"):format(GH.ProfName(pid), pid, p.s or 0, p.m or 0, #(p.r or {})))
+                print(("  you: %s (%d) %d/%d, %d recipes%s"):format(GH.ProfName(pid), pid, p.s or 0, p.m or 0, #(p.r or {}),
+                    p.x and (", specialization: " .. (GH.Prof.SpecName(p.x) or "none")) or ""))
             end
         else
             print("  you: no professions read yet - open each profession window once.")
