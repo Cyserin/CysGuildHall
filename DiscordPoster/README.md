@@ -45,8 +45,8 @@ Settings live in `%APPDATA%\CysGuildHall\discord-config.json`. Run `Start Discor
 
 ## Using it
 
-- **Post an event:** in game, Guild Hall > Calendar > pick the event > **Post to Discord** (officers). Click it again within 5 seconds to reload and send it now.
-- **Sign up in Discord:** Tank / Healer / Melee / Ranged signs you up with that role; Tentative, Can't come and Remove me do what they say. The first click asks for your character name; it's matched to the guild roster for the class icon and remembered. **Change character** fixes it.
+- **Post an event:** in game, Guild Hall > Raids > pick the event > **Post to Discord** (officers). Click it again within 5 seconds to reload and send it now.
+- **Sign up in Discord:** Tank / Healer / Melee / Ranged / Flex signs you up with that role; Tentative, Can't come and Remove me do what they say. The first click asks for your character name; it's matched to the guild roster for the class icon and remembered. **Change character** fixes it.
 - **Who wins:** someone who answers both in game and in Discord gets whichever answer is newer.
 - **In game:** Discord sign-ups show in "Who is coming" as "Discord" (or "Discord: tentative" / "Discord: can't come") after your next /reload or login. They don't go into the game's own calendar.
 - **Cancel:** deleting the event in Guild Hall marks the post Cancelled and turns off its buttons.

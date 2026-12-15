@@ -17,6 +17,7 @@ WN.ENTRIES = {
             "Calendar: the New event form has Your role and Post to Discord. Both are remembered, so you set them once and just click Add.",
         },
         improved = {
+            "New Flex role for players who fill whatever the raid needs. Pick it in game or on the Discord post.",
             "Five tabs instead of nine: Home, Crafting, Raids, Bank and Members. Crafters, Requests and Gaps are in the Show dropdown on Crafting; Raid Prep is in the one on Raids. Options is the gear icon.",
             "A cleaner look: darker panels, white names, and gold only for headings and the main button.",
             "Post to Discord shows where it stands: Not sent yet, Sent (with the time) or On Discord. The button stays on Reload to send until you do.",

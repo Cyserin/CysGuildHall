@@ -13,7 +13,7 @@ local TILES = { 171, 164, 333, 202, 165, 197 }           -- Alchemy ... Tailorin
 local OTHERS = { 185, 129, 356, 182, 186, 393, 40 }      -- Cooking, First Aid, Fishing, gathering, Poisons
 local TODO_ROWS, TODO_H = 5, 42
 local HIT_ROWS, HIT_H = 10, 26
-local ROLE_ORDER = { { "T", "Tanks" }, { "H", "Healers" }, { "M", "Melee" }, { "R", "Ranged" } }
+local ROLE_ORDER = { { "T", "Tanks" }, { "H", "Healers" }, { "M", "Melee" }, { "R", "Ranged" }, { "F", "Flex" } }
 
 local panel
 local state = { hits = {}, rescan = true }

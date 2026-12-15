@@ -47,8 +47,10 @@ local ROLE = {
     H = { "Healer", { 20 / 64, 39 / 64, 1 / 64, 20 / 64 }, 2 },
     M = { "Melee", { 20 / 64, 39 / 64, 22 / 64, 41 / 64 }, 3 },
     R = { "Ranged", { 0.08, 0.92, 0.08, 0.92 }, 4, "Interface\\Icons\\Ability_Marksmanship" },
+    F = { "Flex", { 0, 1, 0, 1 }, 5, "Interface\\Buttons\\UI-RefreshButton" },   -- plays what the raid needs
 }
 -- "D" (DPS) from 1.4 and older, or from guildmates still on it, counts as Melee
+local ROLE_ITEMS = { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" }, { "F", "Flex" } }
 local function NormRole(r)
     if r == "D" then return "M" end
     return ROLE[r or ""] and r or nil
@@ -353,7 +355,7 @@ local function ReadInvites(e)
             if d then seen[d] = true end
             if not role and d then role = NormRole(d.r) end
             list[#list + 1] = { name = inv.name, full = full, lvl = inv.level, class = inv.classFilename, st = inv.inviteStatus,
-                b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 5 }
+                b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 6 }
         end
     end
     -- Discord sign-ups not in the game's list (yet)
@@ -362,7 +364,7 @@ local function ReadInvites(e)
         if st and d.n and not seen[d] then
             local role = NormRole(d.r)
             list[#list + 1] = { name = d.n, class = d.c, st = st, b = STATUS[st][3], role = role,
-                ro = role and ROLE[role][3] or 5, dc = true }
+                ro = role and ROLE[role][3] or 6, dc = true }
         end
     end
     table.sort(list, function(a, b)
@@ -465,7 +467,7 @@ end
 local tally = {}
 local function Count(e, list)
     if not e or not list then return end
-    local n = { T = 0, H = 0, M = 0, R = 0, none = 0, going = 0 }
+    local n = { T = 0, H = 0, M = 0, R = 0, F = 0, none = 0, going = 0 }
     for _, p in ipairs(list) do
         if p.b == 1 then
             n.going = n.going + 1
@@ -682,8 +684,8 @@ local function PaintWho()
         return
     end
     local n = { 0, 0, 0, 0, 0 }
-    local roles, classes, order = { T = 0, H = 0, M = 0, R = 0, ["?"] = 0 }, {}, {}
-    local roleWho, classWho = { T = {}, H = {}, M = {}, R = {}, ["?"] = {} }, {}
+    local roles, classes, order = { T = 0, H = 0, M = 0, R = 0, F = 0, ["?"] = 0 }, {}, {}
+    local roleWho, classWho = { T = {}, H = {}, M = {}, R = {}, F = {}, ["?"] = {} }, {}
     for _, p in ipairs(list) do
         n[p.b] = n[p.b] + 1
         if p.b == 1 then
@@ -704,7 +706,7 @@ local function PaintWho()
     -- makeup strip: going only
     local mk = d.mk
     local x = 0
-    for i, r in ipairs({ "T", "H", "M", "R", "?" }) do
+    for i, r in ipairs({ "T", "H", "M", "R", "F", "?" }) do
         local s = mk.roles[i]
         if roles[r] > 0 then
             if r == "?" then s.icon:Hide() else SetRoleIcon(s.icon, r) end
@@ -714,7 +716,7 @@ local function PaintWho()
             s:ClearAllPoints()
             s:SetPoint("LEFT", mk, "LEFT", x, 0)
             s:Show()
-            x = x + 32
+            x = x + 30
         else
             s:Hide()
         end
@@ -1281,7 +1283,7 @@ function UI.Build(frame)
     rl:SetPoint("LEFT", 2, 0)
     rl:SetText("Your role")
     local role = S.Dropdown(extra, 90, 20, function()
-        return { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" } }
+        return ROLE_ITEMS
     end, LastRole, function(v)
         GH.db.calLastRole = GH.db.calLastRole or {}
         GH.db.calLastRole[GH.Me()] = v
@@ -1375,7 +1377,7 @@ function UI.Build(frame)
 
     -- your role for this event (top right)
     d.roleDrop = S.Dropdown(body, 84, 22, function()
-        return { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" } }
+        return ROLE_ITEMS
     end, function()
         local e = Selected()
         return e and RoleOf(e.key, GH.Me())
@@ -1388,7 +1390,7 @@ function UI.Build(frame)
     end)
     d.roleDrop.placeholder = "Pick role"
     d.roleDrop:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -10)
-    Tip(d.roleDrop, "Your role for this event", "Guildmates who run Cys's Guild Hall see it beside your name.")
+    Tip(d.roleDrop, "Your role for this event", "Flex: you play what the raid needs (heal or DPS, for example). Guildmates who run Cys's Guild Hall see it beside your name.")
 
     d.whoHead = Label(body, "Who is coming")
     d.whoHead:SetPoint("TOPLEFT", 12, -162)
@@ -1423,9 +1425,9 @@ function UI.Build(frame)
         return s
     end
     mk.roles, mk.classes = {}, {}
-    for i = 1, 5 do mk.roles[i] = Slot() end
-    mk.roles[5].text:ClearAllPoints()
-    mk.roles[5].text:SetPoint("LEFT")
+    for i = 1, 6 do mk.roles[i] = Slot() end
+    mk.roles[6].text:ClearAllPoints()
+    mk.roles[6].text:SetPoint("LEFT")
     for i = 1, 10 do mk.classes[i] = Slot() end
     d.mk = mk
     local wb = S.Panel(body, T.bg)

@@ -11,6 +11,7 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
   - **Next raid**: date, time, how many of each role are going, and Sign up.
 - **New look**: cooler dark panels with thin quiet lines, white names, and gold only for headings and the main button.
 - Calendar: the New event form has **Your role** and **Post to Discord**. Both are remembered, so a new raid gets your role and is marked for Discord when you add it (it goes out at your next /reload or logout, as before).
+- New **Flex** role for players who fill whatever the raid needs, like a Paladin who heals or DPSes. Pick it in game or with the Flex button on the Discord post, where it has its own section. The Discord side needs the new `DiscordPoster/worker.js` pasted into Cloudflare.
 - Calendar: **Post to Discord shows where it stands**. After you mark an event the button stays on "Reload to send" until you do, and a note beside it says Not sent yet, Sent (with the time) or On Discord.
 - Fixed: an event marked for Discord right after it was made could be left out of the next send.
 - Calendar: events you made or signed up for use the role you picked last time, so you don't have to pick it again.

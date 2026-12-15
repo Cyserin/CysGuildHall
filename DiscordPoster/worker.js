@@ -2,7 +2,7 @@
 // Cys's Guild Hall - Discord sign-up bot (Cloudflare Worker)
 //
 // Posts Guild Hall calendar events to a Discord channel with sign-up buttons
-// (Tank / Healer / DPS / Tentative / Can't come / Remove me / Change character),
+// (Tank / Healer / Melee / Ranged / Flex / Tentative / Can't come / Remove me / Change character),
 // Raid-Helper style. Sign-ups from Discord and from the game are merged into one
 // post. The Discord poster on your PC sends the game's side (POST /sync) and
 // fetches the Discord side for Guild Hall (GET /signups).
@@ -35,9 +35,9 @@ const CLASS_EMOJI = {
 };
 const ROLE_EMOJI = {
   T: "<:Tank:1580429029977235476>", H: "<:Healer:1580429028492447927>",
-  M: "<:DPS:1580429027032965150>", R: "<:Ranged:1580429562104512622>", none: "❔",
+  M: "<:DPS:1580429027032965150>", R: "<:Ranged:1580429562104512622>", F: "🔄", none: "❔",
 };
-const ROLE_NAME = { T: "Tank", H: "Healer", M: "Melee", R: "Ranged" };
+const ROLE_NAME = { T: "Tank", H: "Healer", M: "Melee", R: "Ranged", F: "Flex" };
 // "D" (DPS) from older Guild Hall versions counts as Melee
 function normRole(r) { if (r === "D") return "M"; return ROLE_NAME[r] ? r : null; }
 const STATUS_TEXT = { going: "signed up", tentative: "tentative", out: "not coming", removed: "removed" };
@@ -230,6 +230,10 @@ function render(ev, signups, env) {
     fields.push({ name: `${E.role[r]} ${label} (${list.length})`, inline: true,
       value: list.length ? cut(list.map(row).join("\n"), 1024) : "-" });
   }
+  // players who fill whatever is needed, on a line of their own
+  const flex = going.filter((p) => p.r === "F");
+  fields.push({ name: `${E.role.F} Flex (${flex.length})`, inline: false,
+    value: flex.length ? cut(flex.map(row).join("\n"), 1024) : "-" });
   const noRole = going.filter((p) => !ROLE_NAME[p.r]);
   if (noRole.length) {
     fields.push({ name: `${E.role.none} No role picked (${noRole.length})`, inline: false,
@@ -250,7 +254,7 @@ function render(ev, signups, env) {
     description: cut(lines.join("\n"), 4000),
     color: g.cancelled ? GREY : GOLD,
     fields,
-    footer: { text: "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Calendar" },
+    footer: { text: "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Raids" },
     timestamp: new Date().toISOString(),
   };
   const closed = g.cancelled || at < now - 3600;
@@ -263,6 +267,7 @@ function render(ev, signups, env) {
   const components = [
     { type: 1, components: [
       btn("T", "Tank", E.role.T, 2), btn("H", "Healer", E.role.H, 2), btn("M", "Melee", E.role.M, 2), btn("R", "Ranged", E.role.R, 2),
+      btn("F", "Flex", E.role.F, 2),
     ] },
     { type: 1, components: [
       btn("tentative", "Tentative", null, 2), btn("out", "Can't come", null, 4),
