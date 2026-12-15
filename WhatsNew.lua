@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.5.1",
+        fixed = {
+            "Discord post: events show the exact time set in the calendar (a 7:00 PM raid could show as 7:02 PM).",
+            "Discord post: a guildmate who showed a ? instead of a class icon now gets their class filled in automatically.",
+        },
+    },
     { version = "1.5.0",
         added = {
             "Calendar: officers get a Post to Discord button on upcoming events. It posts the event to your Discord like a Raid-Helper sign-up, with everyone's class and role, and keeps it up to date each time you /reload or log out. Needs the Guild Hall sign-up bot from GitHub.",

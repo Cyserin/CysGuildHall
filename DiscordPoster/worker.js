@@ -101,7 +101,44 @@ function findChar(roster, text) {
   let hit = roster.find((p) => p.n.toLowerCase() === want);
   if (hit) return hit;
   const first = roster.filter((p) => p.n.toLowerCase().split(" ")[0] === want);
-  return first.length === 1 ? first[0] : null;
+  if (first.length === 1) return first[0];
+  // same first name more than once: the one in the newest roster
+  const cur = first.filter((p) => !p.o);
+  return cur.length === 1 ? cur[0] : null;
+}
+
+// Save the roster from the game. Names missing from it are kept (o = 1, from an older
+// roster), so a half-loaded roster doesn't lose anyone's class.
+async function saveRoster(env, list) {
+  const row = await env.DB.prepare("SELECT v FROM kv WHERE k = 'roster'").first();
+  const fresh = list.filter((p) => p && p.n).map((p) => ({ n: p.n, c: p.c }));
+  const have = new Set(fresh.map((p) => p.n.toLowerCase()));
+  const kept = (row ? JSON.parse(row.v) : []).filter((p) => !have.has(p.n.toLowerCase())).map((p) => ({ n: p.n, c: p.c, o: 1 }));
+  const roster = fresh.concat(kept).slice(0, 3000);
+  const v = JSON.stringify(roster);
+  if (!row || row.v !== v) await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES ('roster', ?)").bind(v).run();
+  return roster;
+}
+
+// People who signed up before the roster had them: look their class up again.
+// Returns the keys of the open events that changed.
+async function fillClasses(env, roster, now) {
+  const changed = new Set();
+  const users = (await env.DB.prepare("SELECT user, char FROM users WHERE class IS NULL").all()).results || [];
+  for (const u of users) {
+    const hit = findChar(roster, u.char);
+    if (hit && hit.c) await env.DB.prepare("UPDATE users SET char = ?, class = ? WHERE user = ?").bind(hit.n, hit.c, u.user).run();
+  }
+  const rows = (await env.DB.prepare(
+    "SELECT s.key, s.user, s.char FROM signups s JOIN events e ON e.key = s.key WHERE s.class IS NULL AND e.at > ?"
+  ).bind(now - 3600).all()).results || [];
+  for (const s of rows) {
+    const hit = findChar(roster, s.char);
+    if (!hit || !hit.c) continue;
+    await env.DB.prepare("UPDATE signups SET char = ?, class = ? WHERE key = ? AND user = ?").bind(hit.n, hit.c, s.key, s.user).run();
+    changed.add(s.key);
+  }
+  return changed;
 }
 
 // -----------------------------------------------------------------------------
@@ -291,10 +328,9 @@ async function sync(body, env) {
   const now = Math.floor(Date.now() / 1000);
   const saved = Number(body.saved) || now;
   const result = { posted: [], updated: [], skipped: [], errors: [] };
+  let changed = new Set();
   if (Array.isArray(body.roster) && body.roster.length) {
-    const v = JSON.stringify(body.roster.filter((p) => p && p.n).map((p) => ({ n: p.n, c: p.c })));
-    const old = await env.DB.prepare("SELECT v FROM kv WHERE k = 'roster'").first();
-    if (!old || old.v !== v) await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES ('roster', ?)").bind(v).run();
+    changed = await fillClasses(env, await saveRoster(env, body.roster), now);
   }
   for (const e of body.events || []) {
     if (!e || !e.key || !e.at) continue;
@@ -307,15 +343,26 @@ async function sync(body, env) {
       if (e.cancelled || e.at < now - 3600) continue;
       await env.DB.prepare("INSERT INTO events (key, game, saved, at, msg) VALUES (?, ?, ?, ?, NULL) ON CONFLICT (key) DO NOTHING").bind(key, game, saved, e.at).run();
     } else if (old.game === game && old.msg) {
-      continue;
+      continue;  // a changed class is sent below
     } else {
       await env.DB.prepare("UPDATE events SET game = ?, saved = ?, at = ? WHERE key = ?").bind(game, saved, e.at, key).run();
     }
+    changed.delete(key);
     try {
       const done = await publish(env, await getEvent(env, key));
       result[done].push(e.title);
     } catch (err) {
       result.errors.push(`${e.title}: ${err.message}`);
+    }
+  }
+  // posts where only someone's class was filled in
+  for (const key of changed) {
+    const ev = await getEvent(env, key);
+    if (!ev || !ev.msg) continue;
+    try {
+      result[await publish(env, ev)].push(ev.gameObj.title);
+    } catch (err) {
+      result.errors.push(`${ev.gameObj.title}: ${err.message}`);
     }
   }
   Object.assign(result, await allSignups(env));
@@ -414,6 +461,14 @@ async function interactions(req, env, ctx) {
     if (!user) return charModal(key, act);
     if (g.cancelled) return ephemeral("This event was cancelled.");
     if (g.at < now - 3600) return ephemeral("This event already started.");
+    if (!user.class) {
+      const hit = findChar(await getRoster(env), user.char);
+      if (hit && hit.c) {
+        user.char = hit.n;
+        user.class = hit.c;
+        await env.DB.prepare("UPDATE users SET char = ?, class = ? WHERE user = ?").bind(hit.n, hit.c, uid).run();
+      }
+    }
     const text = await apply(env, key, uid, user, act);
     ctx.waitUntil(followup(i, (text || "Done.").replace("{t}", safe(g.title)) + "\nNot you? Use **Change character**."));
     return json({ type: 7, data: render(ev, await getSignups(env, key), env) });
@@ -430,7 +485,7 @@ async function interactions(req, env, ctx) {
       "UPDATE signups SET char = ?, class = ? WHERE user = ? AND key IN (SELECT key FROM events WHERE at > ?)"
     ).bind(user.char, user.class, uid, now - 3600).run();
     let text = `Saved: you're **${safe(user.char)}**.`;
-    if (!hit) text += " I couldn't find that name in the guild roster, so no class icon. Check the spelling with **Change character**.";
+    if (!hit) text += " I couldn't find that name in the guild roster, so there's no class icon yet. If the spelling is right, it fills in by itself once the roster has you; if not, use **Change character**.";
     if (act !== "none" && !g.cancelled && g.at >= now - 3600) {
       const done = await apply(env, key, uid, user, act);
       if (done) text += "\n" + done.replace("{t}", safe(g.title));

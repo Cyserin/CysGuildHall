@@ -2,6 +2,10 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.5.1
+- Fixed: the **Discord post** could show an event a few minutes late (7:02 PM for a 7:00 PM raid). It now shows the exact time set in the calendar.
+- Fixed: **class icons** on the Discord post. Someone who signed up before the bot had them in the guild roster kept a "?" for good; their class now fills in by itself the next time the roster is sent or they click a button.
+
 ## 1.5.0
 - New **Post to Discord** button on the Calendar tab (officers, upcoming events, next to Edit / Delete). It marks the event for Discord; click it again within 5 seconds to /reload and send it right away. Shift-click stops updating that event.
 - Marked events are posted to your Discord by the new **Guild Hall sign-up bot** (`DiscordPoster` folder on GitHub, not in the CurseForge download): a Cloudflare Worker (free) plus a small script on your PC. The post is Raid-Helper style: event, leader, date and countdown, a class count ("2 Warriors, 3 Paladins"), Tanks / Healers / Melee / Ranged columns with numbered sign-ups and class icons, a "No role picked" list, and Tentative / Standby / Not coming lists.

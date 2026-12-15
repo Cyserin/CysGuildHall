@@ -269,12 +269,14 @@ local function Posted(key)
 end
 
 -- realm calendar time -> unix seconds (the server clock is unix; the calendar shows realm time)
+-- The two clocks can be a few minutes apart. Time zones only differ by quarter hours, so the
+-- gap between them is rounded to one; otherwise a 7:00 event came out as 7:02.
 local function Unix(t)
     local now = C_DateAndTime.GetCurrentCalendarTime()
     local a = time({ year = t.year, month = t.month, day = t.monthDay, hour = t.hour, min = t.minute, sec = 0 })
     local b = time({ year = now.year, month = now.month, day = now.monthDay, hour = now.hour, min = now.minute, sec = 0 })
-    local s = GetServerTime()
-    return s - s % 60 + (a - b)
+    local gap = math.floor((GetServerTime() - b) / 900 + 0.5) * 900
+    return a + gap
 end
 
 -- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
