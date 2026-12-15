@@ -14,7 +14,7 @@ local UI = {}
 GH.CalPanel = UI
 
 local SOFT = { 0.84, 0.77, 0.62, 1 }
-local LIST_ROWS, LIST_H = 8, 32
+local LIST_ROWS, LIST_H = 7, 32
 local WHO_ROWS, WHO_H = 10, 18
 local DAYS_AHEAD = 30
 
@@ -117,6 +117,11 @@ local function AutoRole(key)
     if RoleOf(key, GH.Me()) then return end
     local last = GH.db.calLastRole and GH.db.calLastRole[GH.Me()]
     if NormRole(last) then SetMyRole(key, NormRole(last)) end
+end
+
+local function LastRole()
+    local db = GH.db
+    return db and db.calLastRole and NormRole(db.calLastRole[GH.Me()]) or nil
 end
 
 local asked, answering = {}, {}
@@ -234,10 +239,14 @@ local function Scan()
     return out
 end
 
+local Added
 local function Rescan()
     local ok, list = pcall(Scan)
     state.locked = not ok
-    if ok then state.events = list end
+    if ok then
+        state.events = list
+        if state.added then Added() end
+    end
 end
 
 local function Selected()
@@ -277,6 +286,49 @@ local function Unix(t)
     local b = time({ year = now.year, month = now.month, day = now.monthDay, hour = now.hour, min = now.minute, sec = 0 })
     local gap = math.floor((GetServerTime() - b) / 900 + 0.5) * 900
     return a + gap
+end
+
+-- mark an event for Discord with the basics right away, so it goes out even when its sign-up
+-- list has not been read yet (Snap fills in the rest)
+local function Mark(e)
+    local d = Disc(true)
+    local s = d.ev[e.key] or {}
+    d.ev[e.key] = s
+    s.sent = nil
+    if not s.at then
+        s.title, s.kind, s.at, s.desc = e.title, TYPES[e.type] or "Event", Unix(e.t), ""
+        s.by = e.mod == "CREATOR" and GH.Short(GH.Me()) or nil
+        s.signup = e.it == SIGNUP
+        s.guild = GetGuildInfo("player")
+        s.who, s.upd = {}, GetServerTime()
+    end
+end
+
+-- "Post to Discord" in the New event form: remembered; starts on if you have posted before
+local function WantDisc()
+    local v = GH.db.settings.calDisc
+    if v == nil then v = Disc() ~= nil end
+    return v
+end
+
+-- the event you just added shows up in the calendar a moment later: find it, then set your
+-- role and mark it for Discord (state.added = { title, k, role, disc, at })
+function Added()
+    local a = state.added
+    if GetTime() - a.at > 600 then state.added = nil; return end
+    for _, e in ipairs(state.events) do
+        if e.ct == "GUILD_EVENT" and e.title == a.title and e.k == a.k and not a.old[e.key] then
+            state.added = nil
+            if a.role then SetMyRole(e.key, a.role) end
+            if a.disc then
+                Mark(e)
+            end
+            state.sel, state.tried = e.key, nil
+            state.tellDisc = a.disc and e.key or nil
+            Msg(a.disc and ("Added " .. a.title .. ". Getting it ready for Discord...") or ("Added " .. a.title .. "."))
+            return
+        end
+    end
 end
 
 -- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
@@ -384,6 +436,7 @@ GH.On("PLAYER_LOGOUT", function()
             for _, p in ipairs(s.who or {}) do p.r = RoleOf(key, p.f) or p.r end
             out.who = s.who or {}
             list[#list + 1] = out
+            s.sent = now
         end
     end
     table.sort(list, function(a, b) return a.at < b.at end)
@@ -408,6 +461,22 @@ local function OpenSel()
     if ok and res ~= false then state.opened = e.key end
 end
 
+-- role counts of the people going, kept per event for the Home page
+local tally = {}
+local function Count(e, list)
+    if not e or not list then return end
+    local n = { T = 0, H = 0, M = 0, R = 0, none = 0, going = 0 }
+    for _, p in ipairs(list) do
+        if p.b == 1 then
+            n.going = n.going + 1
+            local r = p.role or "none"
+            n[r] = (n[r] or 0) + 1
+        end
+    end
+    tally[e.key] = n
+    GH.Fire("CALREAD")
+end
+
 local function ReadOpen()
     if not state.opened or not C_Calendar.IsEventOpen() then return end
     local ok = pcall(function()
@@ -416,11 +485,18 @@ local function ReadOpen()
         -- another addon / the game's calendar opened a different event
         if not info or (e and info.title ~= e.title) then state.opened = nil; return end
         state.info = info
+        -- you are coming (or made the event) without a role yet: use the one you picked last time
+        if e and not e.past and e.ct == "GUILD_EVENT" and (e.st == 1 or e.st == 3 or e.st == 6) then AutoRole(e.key) end
         local list = ReadInvites(e)
         state.invites = list
         if e then
             AskRoles(e.key)
             Snap(e, info, list)
+            Count(e, list)
+            if state.tellDisc == e.key then
+                state.tellDisc = nil
+                Msg(e.title .. " is ready: /reload sends it to Discord.")
+            end
         end
     end)
     if not ok then state.locked = true end
@@ -554,6 +630,11 @@ local function Create()
         Msg(err == "not allowed" and "The game won't add it: check your guild rank can create events." or ("The game would not take it: " .. tostring(err)), true)
         return
     end
+    if f.kind ~= "a" then
+        local old = {}
+        for _, e in ipairs(state.events) do old[e.key] = true end
+        state.added = { title = title, k = Key(y, m, d) * 10000 + h * 100 + f.min, role = LastRole(), disc = WantDisc(), at = GetTime(), old = old }
+    end
     panel.titleBox:SetText("")
     panel.descBox:SetText("")
     Msg("Added " .. title .. ". It shows up in a moment.")
@@ -574,7 +655,7 @@ local function PaintList()
             row:Show()
             row.icon:SetTexture(e.icon or ICONS[e.type] or 134400)
             row.text:SetText(e.title)
-            row.when:SetText(WhenText(e.t) .. "  |cff8a8a8a" .. (e.ct == "GUILD_ANNOUNCEMENT" and "Announcement" or (TYPES[e.type] or "")) .. "|r")
+            row.when:SetText(WhenText(e.t) .. "  |cffb3a78c" .. (e.ct == "GUILD_ANNOUNCEMENT" and "Announcement" or (TYPES[e.type] or "")) .. "|r")
             row.right:SetText(e.ct == "GUILD_ANNOUNCEMENT" and "" or StatusText(e.st))
             row.sel:SetShown(e.key == state.sel)
         else
@@ -627,7 +708,7 @@ local function PaintWho()
         local s = mk.roles[i]
         if roles[r] > 0 then
             if r == "?" then s.icon:Hide() else SetRoleIcon(s.icon, r) end
-            s.text:SetText((r == "?" and "|cff8a8a8a? |r" or "") .. roles[r])
+            s.text:SetText((r == "?" and "|cffb3a78c? |r" or "") .. roles[r])
             s.title = r == "?" and "No role picked" or ROLE[r][1]
             s.who = roleWho[r]
             s:ClearAllPoints()
@@ -670,7 +751,7 @@ local function PaintWho()
             SetClassIcon(r.cls, p.class)
             SetRoleIcon(r.role, p.role)
             local c = p.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
-            r.name:SetText(Who(p.name) .. (p.lvl and p.lvl > 0 and ("  |cff8a8a8a" .. p.lvl .. "|r") or ""))
+            r.name:SetText(Who(p.name) .. (p.lvl and p.lvl > 0 and ("  |cffb3a78c" .. p.lvl .. "|r") or ""))
             if c then r.name:SetTextColor(c.r, c.g, c.b) else r.name:SetTextColor(0.88, 0.88, 0.88) end
             r.st:SetText(StatusText(p.st))
         else
@@ -691,7 +772,7 @@ local function PaintDetail(e)
     end
     d.title:SetText(e.title)
     local kind = e.ct == "GUILD_ANNOUNCEMENT" and "Announcement" or (TYPES[e.type] or "Event")
-    d.when:SetText(kind .. "  -  " .. WhenText(e.t) .. "  |cff8a8a8a(realm time)|r")
+    d.when:SetText(kind .. "  -  " .. WhenText(e.t) .. "  |cffb3a78c(realm time)|r")
     local info = state.info
     local by = info and info.creator
     if e.ct == "GUILD_ANNOUNCEMENT" then
@@ -702,7 +783,7 @@ local function PaintDetail(e)
         d.by:SetText("Invite" .. ((e.by and e.by ~= "") and (" from " .. Who(e.by)) or (by and (" from " .. Who(by)) or "")))
     end
     local desc = info and info.description or ""
-    d.desc:SetText(desc ~= "" and desc or (info and "|cff8a8a8aNo description.|r" or ""))
+    d.desc:SetText(desc ~= "" and desc or (info and "|cffb3a78cNo description.|r" or ""))
     -- raid prep targets due that day
     local prep = UI.PrepFor(e)
     d.prep.list = prep
@@ -712,7 +793,7 @@ local function PaintDetail(e)
             if (t._deliv or 0) >= t.n then done = done + 1 end
             names[#names + 1] = GH.Prof.ItemName(t.it) or ("Item " .. t.it)
         end
-        d.prep.text:SetText(("|cffd9a421Raid prep:|r %d due, %d done  |cffd6c49e%s|r"):format(#prep, done, table.concat(names, ", ")))
+        d.prep.text:SetText(("|cffe8b54aRaid prep:|r %d due, %d done  |cffd6c49e%s|r"):format(#prep, done, table.concat(names, ", ")))
         d.prep:Show()
     else
         d.prep:Hide()
@@ -732,12 +813,20 @@ local function PaintDetail(e)
         else
             d.discBtn:SetPoint("TOPLEFT", d.whoBox, "BOTTOMLEFT", 0, -4)
         end
-        if not d.discBtn.armed then d.discBtn:SetLabel(Posted(e.key) and "Update Discord" or "Post to Discord") end
+        -- Post to Discord -> Reload to send (stays until you do) -> Update Discord
+        local s = Posted(e.key) and Disc().ev[e.key]
+        local sent = s and s.sent
+        d.discBtn:SetLabel(not s and "Post to Discord" or sent and "Update Discord" or "|cff4fd66bReload to send|r")
+        if not s then d.discNote:SetText("")
+        elseif not sent then d.discNote:SetText("|cfff0a04bNot sent yet|r")
+        elseif DiscordFor(e.key) then d.discNote:SetText("|cff4fd66bOn Discord|r")
+        else d.discNote:SetText("|cff4fd66bSent|r " .. date("%a %I:%M %p", sent):gsub(" 0", " ")) end
     end
+    d.discNote:SetShown(canDisc)
     if e.ct == "GUILD_ANNOUNCEMENT" then
         d.you:SetText("")
     elseif e.past then
-        d.you:SetText("You: " .. StatusText(e.st) .. "  |cff8a8a8a(started)|r")
+        d.you:SetText("You: " .. StatusText(e.st) .. "  |cffb3a78c(started)|r")
     else
         d.you:SetText("You: " .. StatusText(e.st))
     end
@@ -767,6 +856,8 @@ function Paint()
     local officer = GH.Prep.IAmOfficer()
     panel.addBox:SetShown(officer or state.edit ~= nil)
     panel.notOfficer:SetShown(not officer and not state.edit)
+    panel.roleNew:Refresh()
+    panel.discNew:Refresh()
 end
 UI.Paint = Paint
 
@@ -810,6 +901,7 @@ local function EnterEdit(e)
     FillForm(e)
     panel.formHead:SetText("Edit event")
     panel.kindDrop:Hide()
+    panel.extra:Hide()
     panel.titleBox:SetWidth(296)
     panel.addBtn:SetLabel("Save")
     panel.cancelBtn:Show()
@@ -821,6 +913,7 @@ function ExitEdit()
     state.edit = nil
     panel.formHead:SetText("New event")
     panel.kindDrop:Show()
+    panel.extra:SetShown(state.form.kind ~= "a")
     panel.titleBox:SetWidth(190)
     panel.titleBox:SetText("")
     panel.descBox:SetText("")
@@ -934,7 +1027,11 @@ local function BgRead(e)
     if not C_Calendar.IsEventOpen() then return end
     pcall(function()
         local info = C_Calendar.GetEventInfo()
-        if info and info.title == e.title then Snap(e, info, ReadInvites(e)) end
+        if info and info.title == e.title then
+            local list = ReadInvites(e)
+            Snap(e, info, list)
+            Count(e, list)
+        end
     end)
 end
 
@@ -967,6 +1064,41 @@ local function BgRefresh(force)
         if d.ev[e.key] and e.ct == "GUILD_EVENT" and not e.past then q[#q + 1] = e end
     end
     if #q > 0 then bg.q = q; BgNext() end
+end
+
+--------------------------------------------------------------------------------
+-- For the Home page: the next raid (else the next event) and its role counts
+--------------------------------------------------------------------------------
+UI.SetRoleIcon, UI.WhenText, UI.StatusText = SetRoleIcon, WhenText, StatusText
+UI.ICONS = ICONS
+
+-- returns the event, its role counts (nil until read) and whether the calendar is locked
+function UI.Next(rescan)
+    -- don't move the game's calendar while someone is browsing it
+    if rescan and not (CalendarFrame and CalendarFrame:IsShown()) then Rescan() end
+    local first
+    for _, e in ipairs(state.events) do
+        if e.ct == "GUILD_EVENT" and not e.past then
+            if e.type == 0 then return e, tally[e.key], state.locked end
+            first = first or e
+        end
+    end
+    return first, first and tally[first.key], state.locked
+end
+
+-- quietly open that event to count its sign-ups (at most every 2 minutes per event)
+local readAt = {}
+function UI.ReadRoles(e)
+    if not e or bg.q or bg.cur or not BgFree() then return end
+    if readAt[e.key] and GetTime() - readAt[e.key] < 120 then return end
+    readAt[e.key] = GetTime()
+    bg.q = { e }
+    BgNext()
+end
+
+-- what the sign-up button should offer: true while you have not answered
+function UI.NeedsAnswer(e)
+    return e and (e.st == 7 or e.st == nil or e.st == 0) and true or false
 end
 
 GH.On("PLAYER_LOGIN", function()
@@ -1014,8 +1146,8 @@ end
 function UI.Build(frame)
     local T = S.T()
     panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", 2, -31)
-    panel:SetPoint("BOTTOMRIGHT", -2, 2)
+    panel:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    panel:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     panel:SetFrameLevel(frame:GetFrameLevel() + 30)
     panel:EnableMouse(true)
     S.Tex(panel, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
@@ -1075,7 +1207,7 @@ function UI.Build(frame)
     -- new event (officers)
     local add = CreateFrame("Frame", nil, panel)
     add:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -10)
-    add:SetSize(300, 122)
+    add:SetSize(300, 154)
     panel.addBox = add
     local al = Label(add, "New event")
     al:SetPoint("TOPLEFT", 2, 0)
@@ -1096,7 +1228,7 @@ function UI.Build(frame)
     panel.titleBox = title
     local kind = S.Dropdown(add, 106, 22, function()
         return { { "s", "Sign-up event" }, { "a", "Announcement" } }
-    end, function() return f.kind end, function(v) f.kind = v end)
+    end, function() return f.kind end, function(v) f.kind = v; panel.extra:SetShown(v ~= "a" and not state.edit) end)
     kind:SetPoint("LEFT", title, "RIGHT", 4, 0)
     panel.kindDrop = kind
     Tip(kind, "Sign-up event or announcement", "Sign-up: guildmates sign up or say tentative. Announcement: a note on the calendar, no answers.")
@@ -1140,8 +1272,38 @@ function UI.Build(frame)
     panel.addBtn = addBtn
     Tip(addBtn, "Add to the guild calendar", "Everyone in the guild sees it in the game's calendar too, with or without this addon.")
 
+    -- your role and Discord, both remembered for the next event
+    local extra = CreateFrame("Frame", nil, add)
+    extra:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -8)
+    extra:SetSize(300, 20)
+    panel.extra = extra
+    local rl = S.Text(extra, 11, SOFT)
+    rl:SetPoint("LEFT", 2, 0)
+    rl:SetText("Your role")
+    local role = S.Dropdown(extra, 90, 20, function()
+        return { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" } }
+    end, LastRole, function(v)
+        GH.db.calLastRole = GH.db.calLastRole or {}
+        GH.db.calLastRole[GH.Me()] = v
+    end)
+    role.placeholder = "Pick role"
+    role:Refresh()
+    role:SetPoint("LEFT", rl, "RIGHT", 8, 0)
+    panel.roleNew = role
+    Tip(role, "Your role", "Set on the event when you add it, and remembered for the next one.")
+    local disc = S.Check(extra, "Post to Discord", WantDisc, function(v) GH.db.settings.calDisc = v end)
+    disc:SetPoint("LEFT", role, "RIGHT", 14, 0)
+    panel.discNew = disc
+    disc:HookScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Post to Discord", 1, 1, 1)
+        GameTooltip:AddLine("Marks the new event for Discord by itself. It goes out at your next /reload or logout, with the Discord poster from the Guild Hall GitHub running on this PC.", 0.84, 0.77, 0.62, true)
+        GameTooltip:Show()
+    end)
+    disc:HookScript("OnLeave", function() GameTooltip:Hide() end)
+
     panel.msg = S.Text(panel, 11, SOFT)
-    panel.msg:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -120)
+    panel.msg:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -146)
     panel.msg:SetWidth(296)
     panel.msg:SetWordWrap(false)
 
@@ -1332,7 +1494,6 @@ function UI.Build(frame)
         if not e then return end
         local dc = Disc(true)
         if IsShiftKeyDown() then
-            b.armed = nil
             if dc.ev[e.key] then
                 dc.ev[e.key] = nil
                 Msg(e.title .. " is no longer updated in Discord. The post stays; delete it there if you want it gone.")
@@ -1340,24 +1501,19 @@ function UI.Build(frame)
             Paint()
             return
         end
-        if b.armed then
-            b.armed = nil
+        if dc.ev[e.key] and not dc.ev[e.key].sent then
             ReloadUI()
             return
         end
-        dc.ev[e.key] = dc.ev[e.key] or {}
+        Mark(e)
         if state.opened == e.key and state.info and state.invites then Snap(e, state.info, state.invites) end
-        b.armed = true
-        b:SetLabel("|cff4fd66bReload to send|r")
-        Msg("Saved for Discord. It goes out at your next /reload or logout; click again to reload now.")
-        C_Timer.After(5, function()
-            if not b.armed then return end
-            b.armed = nil
-            Paint()
-        end)
+        Msg("Ready for Discord. Click Reload to send, or it goes at logout.")
+        Paint()
     end)
+    d.discNote = S.Text(body, 11, SOFT)
+    d.discNote:SetPoint("LEFT", d.discBtn, "RIGHT", 10, 0)
     Tip(d.discBtn, "Post to Discord",
-        "Posts this event with everyone's sign-up, class and role to your Discord, and keeps that post up to date. Needs the Discord poster from the Guild Hall GitHub running on this PC. Updates go out each time you /reload or log out. Shift-click to stop updating it.")
+        "Click once to mark this event, then click Reload to send. After that every /reload or logout keeps the post up to date. Sent means it was handed to the Discord poster from the Guild Hall GitHub, which has to be running on this PC. Shift-click to stop updating it.")
     d.discBtn:Hide()
 
     return panel

@@ -13,7 +13,7 @@ local function Tooltip(owner, anchor)
     if n > 0 then
         GameTooltip:AddLine(("%d craft %s waiting on you"):format(n, n == 1 and "request" or "requests"), 1, 0.82, 0)
     end
-    GameTooltip:AddLine("Left-click: crafting", 0.84, 0.77, 0.62)
+    GameTooltip:AddLine(owner.isMinimap and "Left-click: open Guild Hall" or "Left-click: this profession's crafts", 0.84, 0.77, 0.62)
     GameTooltip:AddLine("Right-click: requests", 0.84, 0.77, 0.62)
     if owner.isMinimap then GameTooltip:AddLine("Drag: move around the minimap", 0.84, 0.77, 0.62) end
     GameTooltip:Show()
@@ -74,7 +74,7 @@ local function Build()
 
     mm:SetScript("OnClick", function(_, button)
         GameTooltip:Hide()
-        GH.Window.ToggleTab(button == "RightButton" and "requests" or "craft")
+        if button == "RightButton" then GH.Window.ToggleTab("requests") else GH.Window.Toggle() end
     end)
     mm:SetScript("OnEnter", function(b) Tooltip(b) end)
     mm:SetScript("OnLeave", function() GameTooltip:Hide() end)

@@ -83,17 +83,27 @@ function R.Get(id)
     return l and l[id]
 end
 
--- Active requests the current character can act on (badge count)
-function R.ForMe()
+-- Active requests waiting on the current character: { r, why = "craft" | "make" | "send" },
+-- mats ready for you to craft first, then ones you can make, then yours waiting for mats
+local WHY = { craft = 1, make = 2, send = 3 }
+function R.Waiting()
     local me = GH.Me()
-    local n = 0
+    local out = {}
     for _, r in pairs(List() or {}) do
-        if r.st == "open" and r.by ~= me and R.ICanMake(r.rc) then n = n + 1
-        elseif r.st == "ready" and r.cr == me then n = n + 1
-        elseif r.st == "claimed" and r.by == me then n = n + 1 end
+        local why
+        if r.st == "open" and r.by ~= me and R.ICanMake(r.rc) then why = "make"
+        elseif r.st == "ready" and r.cr == me then why = "craft"
+        elseif r.st == "claimed" and r.by == me then why = "send" end
+        if why then out[#out + 1] = { r = r, why = why } end
     end
-    return n
+    table.sort(out, function(a, b)
+        if a.why ~= b.why then return WHY[a.why] < WHY[b.why] end
+        if a.r.at ~= b.r.at then return (a.r.at or 0) > (b.r.at or 0) end
+        return a.r.id < b.r.id
+    end)
+    return out
 end
+function R.ForMe() return #R.Waiting() end
 
 function R.ActiveCount()
     local n = 0
@@ -219,7 +229,7 @@ local function FlushCanMake()
         local r, name, who = list[1].r, list[1].name, list[1].who
         local dl = R.DeliveryText(r)
         if set.notify then
-            GH.Print(("%s asks for %dx %s%s - %s. |cffd9a421/guildhall|r, Requests tab."):format(GH.Short(r.by), r.n, name, dl and (" (" .. dl .. ")") or "", who))
+            GH.Print(("%s asks for %dx %s%s - %s. |cffe8b54a/guildhall requests|r opens the list."):format(GH.Short(r.by), r.n, name, dl and (" (" .. dl .. ")") or "", who))
         end
         -- pop-up only for requests placed in the last 30 minutes (not old ones synced at login)
         if GH.Toast and GH.Toast.Request and GetServerTime() - (r.at or 0) < 1800 then GH.Toast.Request(r, name, who) end
@@ -228,7 +238,7 @@ local function FlushCanMake()
     if set.notify then
         local alts = 0
         for _, e in ipairs(list) do if not e.here then alts = alts + 1 end end
-        GH.Print(("%d guild craft requests you can make%s - |cffd9a421/guildhall|r, Requests tab."):format(#list,
+        GH.Print(("%d guild craft requests you can make%s - |cffe8b54a/guildhall requests|r opens the list."):format(#list,
             alts == #list and " on your other characters" or (alts > 0 and (" (%d on your other characters)"):format(alts) or "")))
     end
     if GH.Toast and GH.Toast.Requests then GH.Toast.Requests(list) end
@@ -315,7 +325,7 @@ GH.Listen("ROSTER", function()
     C_Timer.After(12, function()
         local n = R.ForMe()
         if n > 0 and GH.db.settings.notify then
-            GH.Print(("%d guild craft %s waiting on you - |cffd9a421/guildhall|r, Requests tab."):format(n, n == 1 and "request" or "requests"))
+            GH.Print(("%d guild craft %s waiting on you - |cffe8b54a/guildhall requests|r opens the list."):format(n, n == 1 and "request" or "requests"))
         end
     end)
 end)

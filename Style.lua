@@ -15,26 +15,28 @@ local WHITE = "Interface\\Buttons\\WHITE8x8"
 local LOGO = "Interface\\AddOns\\CysGuildHall\\Media\\Logo"
 S.LOGO = LOGO
 
--- 1.2.0 palette: near-black panels, a muted gold edge, bright gold only where it matters
+-- 1.6.0 palette: cool ink panels with quiet hairlines. Gold is kept for headings, the picked
+-- tab and the one main button; secondary text is warm parchment, never grey.
 local OWN = {
-    bg = Hex("0E0D0C", 0.97), header = Hex("161411"), field = Hex("0A0A09", 0.92), card = Hex("0C0B0A", 0.92),
-    cardHover = Hex("D9A421", 0.07), button = Hex("1A1815"), selected = Hex("D9A421", 0.13), line = Hex("2A2621"),
-    border = Hex("D9A421", 0.42), brand = Hex("E0AE2C"), glow = Hex("F5CB55"), accent = Hex("F0C24A"),
-    text = Hex("EDEAE4"), dim = Hex("8C8882"), green = Hex("58D873"), danger = Hex("FF5A4E"), edge = Hex("000000"),
+    bg = Hex("0B0D10", 0.98), header = Hex("12151A"), field = Hex("0E1115", 1), card = Hex("12151A", 1),
+    cardHover = Hex("FFFFFF", 0.045), button = Hex("1A1F26"), selected = Hex("E8B54A", 0.10), line = Hex("1E232B"),
+    border = Hex("2B323C"), brand = Hex("E8B54A"), glow = Hex("E8B54A"), accent = Hex("E8B54A"),
+    text = Hex("F4F1EA"), soft = Hex("D6C49E"), dim = Hex("B3A78C"), green = Hex("58D873"), warn = Hex("F0A04B"),
+    danger = Hex("FF5A4E"), blue = Hex("9CC4FF"), edge = Hex("000000"), ink = Hex("0B0D10"),
 }
 
--- Fully standalone. If Cys's UI is loaded, only its theme color is borrowed so the gold matches.
+-- Fully standalone. If Cys's UI is loaded and its Border color was changed, that color replaces the gold.
 local themed
 function S.T()
     if themed then return OWN end
     themed = true
     local W = CysUI and CysUI.W
     local b = W and W.T and W.T.brand
-    if b and b[1] then
+    local stock = Hex("D9A421")   -- Cys's UI's own default gold: keep ours
+    if b and b[1] and not (math.abs(b[1] - stock[1]) < 0.01 and math.abs(b[2] - stock[2]) < 0.01 and math.abs(b[3] - stock[3]) < 0.01) then
         OWN.brand = { b[1], b[2], b[3], 1 }
-        OWN.border = { b[1], b[2], b[3], 0.42 }
-        OWN.cardHover = { b[1], b[2], b[3], 0.07 }
-        OWN.selected = { b[1], b[2], b[3], 0.13 }
+        OWN.accent, OWN.glow = OWN.brand, OWN.brand
+        OWN.selected = { b[1], b[2], b[3], 0.10 }
     end
     return OWN
 end
@@ -105,7 +107,7 @@ function S.Shadow(f, size)
     end
 end
 
--- Window chrome: shadow, dark fill with a faint top sheen, black outer line, muted gold inner line
+-- Window chrome: shadow, dark fill with a faint top sheen, black outer line, hairline inside it
 function S.Chrome(f, color)
     local T = S.T()
     S.Shadow(f)
@@ -122,27 +124,16 @@ function S.Chrome(f, color)
     return bg
 end
 
--- Header strip: slightly lifted fill and a gold hairline underneath that fades at both ends
+-- Header strip: slightly lifted fill with a hairline underneath
 function S.HeaderBg(h)
     local T = S.T()
-    local bg = h:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture(WHITE)
+    local bg = S.Tex(h, "BACKGROUND", T.header)
     bg:SetPoint("TOPLEFT", 1, -1)
     bg:SetPoint("BOTTOMRIGHT", -1, 0)
-    Grad(bg, { T.header[1] * 1.25, T.header[2] * 1.25, T.header[3] * 1.25, 1 }, T.header)
-    local b = T.brand
-    local l = h:CreateTexture(nil, "ARTWORK")
-    l:SetTexture(WHITE)
+    local l = S.Tex(h, "ARTWORK", T.border)
     l:SetHeight(1)
     l:SetPoint("BOTTOMLEFT", 1, 0)
-    l:SetPoint("BOTTOMRIGHT", h, "BOTTOM", 0, 0)
-    HGrad(l, { b[1], b[2], b[3], 0.05 }, { b[1], b[2], b[3], 0.6 })
-    local r = h:CreateTexture(nil, "ARTWORK")
-    r:SetTexture(WHITE)
-    r:SetHeight(1)
-    r:SetPoint("BOTTOMLEFT", h, "BOTTOM", 0, 0)
-    r:SetPoint("BOTTOMRIGHT", -1, 0)
-    HGrad(r, { b[1], b[2], b[3], 0.6 }, { b[1], b[2], b[3], 0.05 })
+    l:SetPoint("BOTTOMRIGHT", -1, 0)
     return bg
 end
 
@@ -232,13 +223,13 @@ function S.Button(parent, w, h, label)
     b.hover = S.Tex(b, "BACKGROUND", { T.brand[1], T.brand[2], T.brand[3], 0.09 }, 2)
     b.hover:SetAllPoints()
     b.hover:Hide()
-    b.edges = S.Border(b, T.line)
-    b.label = S.Text(b, 11, T.accent, "CENTER")
+    b.edges = S.Border(b, T.border)
+    b.label = S.Text(b, 11, T.text, "CENTER")
     b.label:SetPoint("CENTER")
     b.label:SetText(label or "")
     local edgeOn = { T.brand[1], T.brand[2], T.brand[3], 0.75 }
     b:SetScript("OnEnter", function(s) if s:IsEnabled() then S.SetBorder(s.edges, edgeOn); s.hover:Show() end end)
-    b:SetScript("OnLeave", function(s) S.SetBorder(s.edges, T.line); s.hover:Hide() end)
+    b:SetScript("OnLeave", function(s) S.SetBorder(s.edges, T.border); s.hover:Hide() end)
     -- pressed: nudge a centered label (left-aligned labels, like dropdowns, stay put)
     b:SetScript("OnMouseDown", function(s)
         if s:IsEnabled() and s.label:GetNumPoints() == 1 and select(3, s.label:GetPoint(1)) == "CENTER" then s.label:SetPoint("CENTER", 1, -1) end
@@ -247,9 +238,41 @@ function S.Button(parent, w, h, label)
         if s.label:GetNumPoints() == 1 and select(3, s.label:GetPoint(1)) == "CENTER" then s.label:SetPoint("CENTER", 0, 0) end
     end)
     function b:SetActive(on)
-        if on then self:Enable(); self:SetAlpha(1) else self:Disable(); self:SetAlpha(0.4); S.SetBorder(self.edges, T.line); self.hover:Hide() end
+        if on then self:Enable(); self:SetAlpha(1) else self:Disable(); self:SetAlpha(0.4); S.SetBorder(self.edges, T.border); self.hover:Hide() end
     end
     function b:SetLabel(text) self.label:SetText(text or "") end
+    return b
+end
+
+-- The one main button of a page: solid gold with dark text
+function S.Primary(b)
+    local T = S.T()
+    local c = T.brand
+    b.bg:SetColorTexture(c[1], c[2], c[3], 1)
+    b.hover:SetColorTexture(1, 1, 1, 0.18)
+    b.label:SetTextColor(T.ink[1], T.ink[2], T.ink[3])
+    b.label:SetShadowColor(0, 0, 0, 0)
+    return b
+end
+
+-- Small square button with a picture (the Options gear)
+function S.IconButton(parent, size, texture)
+    local T = S.T()
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size, size)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetTexture(texture)
+    b.icon:SetSize(size - 8, size - 8)
+    b.icon:SetPoint("CENTER")
+    b.icon:SetDesaturated(true)
+    local function Color(s)
+        local c = s.on and T.brand or (s:IsMouseOver() and T.text or T.soft)
+        s.icon:SetVertexColor(c[1], c[2], c[3])
+    end
+    b:SetScript("OnEnter", Color)
+    b:SetScript("OnLeave", Color)
+    function b:SetSelected(on) self.on = on and true or false; Color(self) end
+    b:SetSelected(false)
     return b
 end
 
@@ -289,7 +312,7 @@ function S.Tab(parent, label)
     local T = S.T()
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(parent:GetHeight() > 0 and parent:GetHeight() or 30)
-    b.label = S.Text(b, 12, T.dim, "CENTER")
+    b.label = S.Text(b, 13, T.soft, "CENTER")
     b.label:SetPoint("CENTER", 0, 0)
     b.hover = S.Tex(b, "BACKGROUND", { 1, 1, 1, 0.03 })
     b.hover:SetPoint("TOPLEFT", 0, -1)
@@ -302,14 +325,14 @@ function S.Tab(parent, label)
     b.under:Hide()
     b.bg = b.hover -- older callers recolor .bg; harmless
     local function Color(s)
-        local c = s.on and T.glow or (s:IsMouseOver() and T.text or T.dim)
+        local c = s.on and T.glow or (s:IsMouseOver() and T.text or T.soft)
         s.label:SetTextColor(c[1], c[2], c[3])
     end
     b:SetScript("OnEnter", function(s) s.hover:Show(); Color(s) end)
     b:SetScript("OnLeave", function(s) s.hover:Hide(); Color(s) end)
     function b:SetLabel(text)
         self.label:SetText(text or "")
-        self:SetWidth(math.ceil(self.label:GetStringWidth()) + 22)
+        self:SetWidth(math.ceil(self.label:GetStringWidth()) + 28)
     end
     function b:SetSelected(on)
         self.on = on and true or false
@@ -486,7 +509,7 @@ local function OpenMenu(owner)
         menu:SetFrameStrata("FULLSCREEN_DIALOG")
         menu:SetFrameLevel(catcher:GetFrameLevel() + 10)
         menu:SetClampedToScreen(true)
-        S.Chrome(menu, { 0.07, 0.065, 0.06, 0.98 })
+        S.Chrome(menu, { T.card[1], T.card[2], T.card[3], 1 })
         menu.rows = {}
     end
     local items = owner.items() or {}
@@ -587,7 +610,7 @@ function S.ScrollBar(parent, onScroll)
     local thumb = CreateFrame("Frame", nil, sb)
     thumb:SetWidth(8)
     thumb:EnableMouse(true)
-    thumb.tex = S.Tex(thumb, "ARTWORK", { T.brand[1], T.brand[2], T.brand[3], 0.55 })
+    thumb.tex = S.Tex(thumb, "ARTWORK", { T.soft[1], T.soft[2], T.soft[3], 0.55 })
     thumb.tex:SetPoint("TOP")
     thumb.tex:SetPoint("BOTTOM")
     thumb.tex:SetWidth(4)

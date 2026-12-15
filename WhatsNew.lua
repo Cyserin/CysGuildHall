@@ -11,6 +11,22 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.6.0",
+        added = {
+            "Home page: one search box for items, players and professions, a tile for each profession, what is waiting on you, and the next raid with its role counts.",
+            "Calendar: the New event form has Your role and Post to Discord. Both are remembered, so you set them once and just click Add.",
+        },
+        improved = {
+            "Five tabs instead of nine: Home, Crafting, Raids, Bank and Members. Crafters, Requests and Gaps are in the Show dropdown on Crafting; Raid Prep is in the one on Raids. Options is the gear icon.",
+            "A cleaner look: darker panels, white names, and gold only for headings and the main button.",
+            "Post to Discord shows where it stands: Not sent yet, Sent (with the time) or On Discord. The button stays on Reload to send until you do.",
+            "Events you made or signed up for use the role you picked last time.",
+        },
+        fixed = {
+            "An event marked for Discord right after it was made could be left out of the next send.",
+            "Typed text no longer runs under the magnifier in the Crafting search box.",
+        },
+    },
     { version = "1.5.1",
         fixed = {
             "Discord post: events show the exact time set in the calendar (a 7:00 PM raid could show as 7:02 PM).",

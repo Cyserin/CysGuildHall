@@ -686,7 +686,8 @@ end
 local W = {}
 GH.Window = W
 
-local WIDTH, HEIGHT = 800, 470
+local WIDTH, HEIGHT = 800, 514
+local HEAD_H, BAR_H = 40, 34   -- title + tabs, then the page bar (page name + Show dropdown)
 local LIST_W = 300
 local ROW_H = 22
 local ROWS = 16
@@ -694,7 +695,7 @@ local CRAFTER_ROWS = 5
 
 -- "Can make it" line extras: only "alt of Main Name" when just an alt can make it
 local function ColorName(full)
-    local r, g, b = 0.55, 0.55, 0.55
+    local r, g, b = 0.70, 0.65, 0.55
     if GH.IsOnline(full) then r, g, b = GH.ClassColor(full) end
     return ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), GH.Short(full))
 end
@@ -722,9 +723,9 @@ local function SeenText(full)
         return "|cff4fd66bOnline|r" .. (e and e.zone and e.zone ~= "" and ("  |cffd6c49e" .. e.zone .. "|r") or "")
     end
     local h = e and e.lastH
-    if not h then return "|cff8a8a8aOffline|r" end
+    if not h then return "|cffb3a78cOffline|r" end
     local t = h < 1 and "<1 h" or h < 24 and (h .. " h") or (math.floor(h / 24) .. " d")
-    return "|cff8a8a8aOffline, last on " .. t .. " ago|r"
+    return "|cffb3a78cOffline, last on " .. t .. " ago|r"
 end
 local function CrafterTip(row)
     local c = row.data
@@ -739,10 +740,10 @@ local function CrafterTip(row)
         local tag = (GH.RosterName(o.name) == main) and "main" or "alt"
         local skill = o.m > 0 and ("%d / %d"):format(o.s, o.m) or tostring(o.s)
         GameTooltip:AddDoubleLine(ColorName(o.name) .. "  |cffd6c49e" .. tag .. "|r",
-            skill .. (o.online and "  |cff4fd66bonline|r" or "  |cff8a8a8aoffline|r"), 1, 1, 1, 0.84, 0.77, 0.62)
+            skill .. (o.online and "  |cff4fd66bonline|r" or "  |cffb3a78coffline|r"), 1, 1, 1, 0.84, 0.77, 0.62)
     end
     if c.chars or c.altOf then
-        GameTooltip:AddLine("Alts come from each player's own main + alts pick (Options tab), else a note naming the main.", 0.84, 0.77, 0.62, true)
+        GameTooltip:AddLine("Alts come from each player's own main + alts pick (in Options), else a note naming the main.", 0.84, 0.77, 0.62, true)
     end
     if row.listRow then
         GameTooltip:AddLine("Click to see all their professions.", 0.94, 0.76, 0.29)
@@ -773,8 +774,8 @@ end
 local REAGENT_ROWS = 7
 
 local frame
-local state = { tab = "craft", query = "", prof = nil, cat = nil, results = {}, offset = 0, selected = nil, req = nil, make = 1,
-    gapProf = nil, prevTab = "craft", lastList = "craft" }
+local state = { tab = "home", query = "", prof = nil, cat = nil, results = {}, offset = 0, selected = nil, req = nil, make = 1,
+    gapProf = nil, prevTab = "home", lastList = "craft" }
 
 local function ItemTip(owner, itemID)
     if not itemID then return end
@@ -797,7 +798,7 @@ local function QualityColor(itemID)
         local c = ITEM_QUALITY_COLORS[q]
         return c.r, c.g, c.b
     end
-    return 0.88, 0.88, 0.88
+    return 0.96, 0.95, 0.92
 end
 
 local function Icon(itemID, recipeID)
@@ -834,9 +835,32 @@ local function HintText()
     if state.tab == "requests" then return "Search requests..." end
     if state.tab == "gaps" then return "Search recipes nobody knows..." end
     if state.tab == "crafters" then return "Search crafters or professions..." end
-    if state.tab == "options" or state.tab == "prep" or state.tab == "cal" or state.tab == "roster" or state.tab == "bank" then return "" end
+    if state.tab ~= "craft" then return "" end
     return "Search all guild crafts..."
 end
+
+--------------------------------------------------------------------------------
+-- Pages: five tabs; Crafting and Raids hold several views, picked with the Show dropdown.
+-- state.tab is the view, GROUP says which tab it lives on.
+--------------------------------------------------------------------------------
+local GROUP = { home = "home", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
+    cal = "raids", prep = "raids", bank = "bank", roster = "members", options = "options" }
+local PAGES = { craft = "Crafting", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
+local VIEWS = {
+    craft = { { "craft", "Items we can make" }, { "crafters", "Crafters" }, { "requests", "Requests" }, { "gaps", "Recipes nobody has" } },
+    raids = { { "cal", "Calendar" }, { "prep", "Raid prep" } },
+}
+local ABOUT = {
+    craft = "Pick an item to see who can make it, then ask for it.",
+    crafters = "Pick a crafter to see all their professions.",
+    requests = "Crafts people asked for. Claim one, or follow your own.",
+    gaps = "What the guild is missing, and where to learn it.",
+    cal = "Pick an event to sign up and see who is coming.",
+    prep = "What the raid needs. Claim a part, then hand it in.",
+    bank = "What the guild bank held the last time someone looked.",
+    roster = "Pick a name for their professions and alts.",
+    options = "How Guild Hall works for you.",
+}
 
 -- Crafting tab: level filter / sort (settings.craftSort: "name", "lvl" low first, "mine" up to my level, high first)
 local SORTS = { { "name", "A-Z" }, { "lvl", "By level" }, { "mine", "Up to my level" } }
@@ -872,6 +896,8 @@ local function Rebuild()
     if state.tab == "options" then
         -- the options panel covers the list
         PaintOptions()
+    elseif state.tab == "home" then
+        if GH.HomePanel then GH.HomePanel.Paint() end
     elseif state.tab == "prep" then
         -- so does the raid prep panel
         if GH.PrepPanel then GH.PrepPanel.Paint() end
@@ -915,7 +941,7 @@ local function Rebuild()
                     else right = "|cff4fd66ball known|r" end
                     open[#open + 1] = { kind = "gapprof", pid = pid, name = name, right = right }
                 elseif not pr then
-                    none[#none + 1] = { kind = "gapnone", pid = pid, name = name, right = "|cffff4040nobody|r" }
+                    none[#none + 1] = { kind = "gapnone", pid = pid, name = name, right = "|cfff0a04bnobody|r" }
                 else
                     wait[#wait + 1] = { kind = "gapwait", pid = pid, name = name,
                         right = pr.max > 0 and ("best %d / %d"):format(pr.best, pr.max) or ("best %d"):format(pr.best) }
@@ -1044,13 +1070,22 @@ local function ClickRow(row)
 end
 
 local function PaintTabs()
-    local T = S.T()
-    for key, b in pairs(frame.tabs) do
-        local on = state.tab == key
-        b:SetSelected(on)
-    end
+    local page = GROUP[state.tab]
+    for key, b in pairs(frame.tabs) do b:SetSelected(key == page) end
     local n = GH.Requests.ForMe()
-    frame.tabs.requests:SetLabel(n > 0 and ("Requests |cfff5cb55" .. n .. "|r") or "Requests")
+    frame.tabs.craft:SetLabel(n > 0 and ("Crafting |cffe8b54a" .. n .. "|r") or "Crafting")
+    -- page bar: page name, what to look at, one line on how it works
+    frame.page:SetText(PAGES[page] or "")
+    frame.about:SetText(ABOUT[state.tab] or "")
+    frame.about:ClearAllPoints()
+    if VIEWS[page] then
+        frame.show:Show()
+        frame.show:Refresh()
+        frame.about:SetPoint("LEFT", frame.show, "RIGHT", 14, 0)
+    else
+        frame.show:Hide()
+        frame.about:SetPoint("LEFT", frame.page, "RIGHT", 16, 0)
+    end
 end
 
 function Paint()
@@ -1089,18 +1124,18 @@ function Paint()
             elseif d.kind == "crafter" then
                 row.text:SetPoint("LEFT", 16, 1)
                 local extra = AltSuffix(d)
-                if d.chars and not d.altOf then extra = ("  |cff8a8a8a+%d alt%s|r"):format(#d.chars - 1, #d.chars > 2 and "s" or "") end
+                if d.chars and not d.altOf then extra = ("  |cffb3a78c+%d alt%s|r"):format(#d.chars - 1, #d.chars > 2 and "s" or "") end
                 local nm = GH.Short(d.name)
                 if d.online then
                     local r, g, b = GH.ClassColor(d.name)
                     nm = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), nm)
                 else
-                    nm = "|cffb4b4b4" .. nm .. "|r"
+                    nm = "|cffb3a78c" .. nm .. "|r"
                 end
                 row.text:SetText(nm .. extra)
                 local full = d.m > 0 and d.s >= d.m
-                local skill = (full and "|cff4fd66b" or "|cfff5cb55") .. d.s .. "|r"
-                if d.m > 0 then skill = skill .. ("|cff8a8a8a / %d|r"):format(d.m) end
+                local skill = (full and "|cff4fd66b" or "|cffe8b54a") .. d.s .. "|r"
+                if d.m > 0 then skill = skill .. ("|cffb3a78c / %d|r"):format(d.m) end
                 S.SetFont(row.right, 11)
                 row.right:SetPoint("RIGHT", -4, 1)
                 row.right:SetText(skill)
@@ -1153,10 +1188,10 @@ function Paint()
                 if d.kind == "req" then
                     local r = d.r
                     row.text:SetText(("%dx %s"):format(r.n, d.name))
-                    local col = GH.Requests.IsActive(r) and "ffd100" or "8a8a8a"
+                    local col = GH.Requests.IsActive(r) and "f0a04b" or "b3a78c"
                     if r.st == "done" then col = "4fd66b" end
                     row.right:SetText(("%s |cff%s%s|r"):format(GH.Short(r.by), col, STATE_SHORT[r.st] or r.st))
-                    if not GH.Requests.IsActive(r) then row.text:SetTextColor(0.55, 0.55, 0.55) end
+                    if not GH.Requests.IsActive(r) then row.text:SetTextColor(0.70, 0.65, 0.55) end
                 elseif d.gap then
                     row.text:SetText(d.name)
                     if state.gapCat and state.query == "" then
@@ -1170,7 +1205,7 @@ function Paint()
                     if d.online > 0 then
                         row.right:SetText(("%s|cff4fd66b%d|r/%d online"):format(lv, d.online, d.crafters))
                     else
-                        row.right:SetText(("%s|cff8a8a8a0/%d online|r"):format(lv, d.crafters))
+                        row.right:SetText(("%s|cffb3a78c0/%d online|r"):format(lv, d.crafters))
                     end
                 end
             end
@@ -1335,7 +1370,7 @@ function PaintDetail()
             r:Show()
             r.dot:SetColorTexture(cr.online and T.green[1] or 0.35, cr.online and T.green[2] or 0.35, cr.online and T.green[3] or 0.35)
             local cr_r, cr_g, cr_b = GH.ClassColor(cr.name)
-            if not cr.online then cr_r, cr_g, cr_b = 0.55, 0.55, 0.55 end
+            if not cr.online then cr_r, cr_g, cr_b = 0.70, 0.65, 0.55 end
             r.text:SetText(GH.Short(cr.name) .. AltSuffix(cr))
             r.text:SetTextColor(cr_r, cr_g, cr_b)
             r.right:SetText(cr.m > 0 and ("%d / %d"):format(cr.s, cr.m) or tostring(cr.s))
@@ -1423,7 +1458,7 @@ function PaintDetail()
             if have >= need then
                 r.right:SetText(gbText .. ("|cff4fd66b%d|r / %d"):format(have, need))
             else
-                r.right:SetText(gbText .. ("|cffff4040%d|r / %d"):format(have, need))
+                r.right:SetText(gbText .. ("|cfff0a04b%d|r / %d"):format(have, need))
                 missing = missing + 1
                 if have + gb >= need then bankCovers = bankCovers + 1 end
             end
@@ -1450,7 +1485,7 @@ function PaintDetail()
     else
         local gbNote = bankCovers > 0 and (" The guild bank has enough of %d."):format(bankCovers) or ""
         d.status:SetText(("You are missing %d of %d reagents."):format(missing, #reagents) .. gbNote)
-        d.status:SetTextColor(T.danger[1], T.danger[2], T.danger[3])
+        d.status:SetTextColor(T.warn[1], T.warn[2], T.warn[3])
     end
 
     -- action strip
@@ -1519,6 +1554,7 @@ end
 local function Label(parent, text) return S.Heading(parent, text) end
 
 function SetTab(tab)
+    if tab == "home" and not frame.home then tab = "craft" end   -- updated without a restart
     -- Crafting and Gaps each keep their own pick: switching between them clears it
     if (tab == "craft" or tab == "gaps") and tab ~= state.lastList then
         state.selected = nil
@@ -1528,6 +1564,7 @@ function SetTab(tab)
     state.offset = 0
     if tab == "craft" or tab == "gaps" then state.req = nil end
     frame.options:SetShown(tab == "options")
+    if frame.home then frame.home:SetShown(tab == "home") end
     if frame.altsPanel then frame.altsPanel:Hide() end
     if frame.prep then frame.prep:SetShown(tab == "prep") end
     if frame.cal then frame.cal:SetShown(tab == "cal") end
@@ -1546,8 +1583,8 @@ function SetTab(tab)
     if tab == "gaps" then inset = frame.srcBtn:GetWidth() + 10 elseif tab == "craft" then inset = frame.lvlBtn:GetWidth() + 10
     elseif tab == "requests" then inset = frame.reqBtn:GetWidth() + 10
     elseif tab == "crafters" then inset = frame.crBtn:GetWidth() + 10 end
-    frame.search:SetTextInsets(6, inset, 0, 0)
-    if tab == "options" or tab == "prep" or tab == "cal" or tab == "roster" or tab == "bank" then frame.search:ClearFocus() end
+    frame.search:SetTextInsets(22, inset, 0, 0)
+    if not (tab == "craft" or tab == "crafters" or tab == "requests" or tab == "gaps") then frame.search:ClearFocus() end
     if frame.search:GetText() ~= "" then
         frame.search:SetText("")   -- rebuilds through OnTextChanged
     else
@@ -1569,8 +1606,8 @@ function BuildOptions()
     local T = S.T()
     local set = GH.db.settings
     local opt = CreateFrame("Frame", nil, frame)
-    opt:SetPoint("TOPLEFT", 2, -31)
-    opt:SetPoint("BOTTOMRIGHT", -2, 2)
+    opt:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    opt:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     opt:SetFrameLevel(frame:GetFrameLevel() + 30)
     opt:EnableMouse(true)
     S.Tex(opt, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
@@ -1886,8 +1923,8 @@ local PaintAlts
 local function BuildAlts()
     local T = S.T()
     local p = CreateFrame("Frame", nil, frame)
-    p:SetPoint("TOPLEFT", 2, -31)
-    p:SetPoint("BOTTOMRIGHT", -2, 2)
+    p:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    p:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     p:SetFrameLevel(frame:GetFrameLevel() + 40)
     p:EnableMouse(true)
     S.Tex(p, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
@@ -1903,7 +1940,7 @@ local function BuildAlts()
     local intro = S.Text(p, 11, SOFT)
     intro:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
     intro:SetWidth(640)
-    intro:SetText("Pick your main and list your alts. Your guildmates' Guild Hall shows your alts under your main in Can make it, the Roster and the versions list, with no guild rank or note needed. Characters on this account that run Cys's Guild Hall join by themselves; add any other alt by name.")
+    intro:SetText("Pick your main and list your alts. Your guildmates' Guild Hall shows your alts under your main in Can make it, on the Members tab and in the versions list, with no guild rank or note needed. Characters on this account that run Cys's Guild Hall join by themselves; add any other alt by name.")
 
     local mt = S.Text(p, 12, T.text)
     mt:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -16)
@@ -2206,8 +2243,8 @@ function PaintCrafter()
         end)
         for _, e in ipairs(list) do
             local full = e.m > 0 and e.s >= e.m
-            local skill = (full and "|cff4fd66b" or "|cfff5cb55") .. e.s .. "|r" .. (e.m > 0 and ("|cff8a8a8a / " .. e.m .. "|r") or "")
-            local rec = e.r > 0 and ("|cff8a8a8a%d recipe%s|r   "):format(e.r, e.r == 1 and "" or "s") or ""
+            local skill = (full and "|cff4fd66b" or "|cffe8b54a") .. e.s .. "|r" .. (e.m > 0 and ("|cffb3a78c / " .. e.m .. "|r") or "")
+            local rec = e.r > 0 and ("|cffb3a78c%d recipe%s|r   "):format(e.r, e.r == 1 and "" or "s") or ""
             Line(GH.ProfName(e.pid), rec .. skill, e.pid, T.accent[1], T.accent[2], T.accent[3])
         end
     end
@@ -2272,65 +2309,77 @@ local function Build()
     local header = CreateFrame("Frame", nil, frame)
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
-    header:SetHeight(30)
+    header:SetHeight(HEAD_H)
     S.HeaderBg(header)
-    local seal = S.Emblem(header, 24)
-    seal:SetPoint("LEFT", 7, 0)
-    local title = S.Text(header, 14, T.brand)
-    title:SetPoint("LEFT", seal, "RIGHT", 6, 0)
+    local seal = S.Emblem(header, 28)
+    seal:SetPoint("LEFT", 9, 0)
+    local title = S.Text(header, 15, T.brand)
+    title:SetPoint("LEFT", seal, "RIGHT", 8, 0)
     title:SetText("Cys's Guild Hall")
     local close = S.Close(header)
-    close:SetPoint("RIGHT", -4, 0)
+    close:SetPoint("RIGHT", -8, 0)
     close:SetScript("OnClick", function() frame:Hide() end)
+    -- five tabs after the title, then the Options gear beside the close button
     frame.tabs = {}
-    local tOpt = S.Tab(header, "Options")
-    tOpt:SetPoint("RIGHT", close, "LEFT", -6, 0)
-    -- a thin divider between the content tabs and Options
-    local div = S.Tex(header, "ARTWORK", T.line)
-    div:SetSize(1, 14)
-    div:SetPoint("RIGHT", tOpt, "LEFT", -4, 0)
-    tOpt:SetScript("OnClick", function()
+    local prev
+    for _, t in ipairs({ { "home", "Home", "home" }, { "craft", "Crafting", "craft" }, { "raids", "Raids", "cal" },
+        { "bank", "Bank", "bank" }, { "members", "Members", "roster" } }) do
+        if t[1] ~= "home" or GH.HomePanel then
+            local b = S.Tab(header, t[2])
+            b:SetHeight(HEAD_H)
+            if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) else b:SetPoint("LEFT", title, "RIGHT", 26, 0) end
+            b:SetScript("OnClick", function() SetTab(t[3]) end)
+            frame.tabs[t[1]] = b
+            prev = b
+        end
+    end
+    local gear = S.IconButton(header, 26, "Interface\\Buttons\\UI-OptionsButton")
+    gear:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    gear:SetScript("OnClick", function()
         if state.tab == "options" then
-            SetTab(state.prevTab or "craft")
+            SetTab(state.prevTab or "home")
         else
             state.prevTab = state.tab
             SetTab("options")
         end
     end)
-    local tCal = S.Tab(header, "Calendar")
-    tCal:SetPoint("RIGHT", div, "LEFT", -4, 0)
-    tCal:SetScript("OnClick", function() SetTab("cal") end)
-    local tRoster = S.Tab(header, "Roster")
-    tRoster:SetPoint("RIGHT", tCal, "LEFT", 0, 0)
-    tRoster:SetScript("OnClick", function() SetTab("roster") end)
-    local tPrep = S.Tab(header, "Raid Prep")
-    tPrep:SetPoint("RIGHT", tRoster, "LEFT", 0, 0)
-    tPrep:SetScript("OnClick", function() SetTab("prep") end)
-    local tBank = S.Tab(header, "Bank")
-    tBank:SetPoint("RIGHT", tPrep, "LEFT", 0, 0)
-    tBank:SetScript("OnClick", function() SetTab("bank") end)
-    local tGaps = S.Tab(header, "Gaps")
-    tGaps:SetPoint("RIGHT", tBank, "LEFT", 0, 0)
-    tGaps:SetScript("OnClick", function() SetTab("gaps") end)
-    local tReq = S.Tab(header, "Requests")
-    tReq:SetPoint("RIGHT", tGaps, "LEFT", 0, 0)
-    tReq:SetScript("OnClick", function() SetTab("requests") end)
-    local tCrafters = S.Tab(header, "Crafters")
-    tCrafters:SetPoint("RIGHT", tReq, "LEFT", 0, 0)
-    tCrafters:SetScript("OnClick", function() SetTab("crafters") end)
-    local tCraft = S.Tab(header, "Crafting")
-    tCraft:SetPoint("RIGHT", tCrafters, "LEFT", 0, 0)
-    tCraft:SetScript("OnClick", function() SetTab("craft") end)
-    frame.tabs.craft, frame.tabs.requests, frame.tabs.gaps, frame.tabs.options = tCraft, tReq, tGaps, tOpt
-    frame.tabs.crafters = tCrafters
-    frame.tabs.prep = tPrep
-    frame.tabs.cal = tCal
-    frame.tabs.roster = tRoster
-    frame.tabs.bank = tBank
+    gear:HookScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Options", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    gear:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.tabs.options = gear
+
+    -- page bar: page name, Show dropdown (Crafting, Raids), one line on what to do here
+    local bar = CreateFrame("Frame", nil, frame)
+    bar:SetPoint("TOPLEFT", 1, -1 - HEAD_H)
+    bar:SetPoint("TOPRIGHT", -1, -1 - HEAD_H)
+    bar:SetHeight(BAR_H)
+    frame.page = S.Text(bar, 15, T.brand)
+    frame.page:SetPoint("LEFT", 12, -2)
+    frame.show = S.Dropdown(bar, 160, 22, function()
+        local out = {}
+        for _, v in ipairs(VIEWS[GROUP[state.tab]] or {}) do
+            local text = v[2]
+            if v[1] == "requests" then
+                local n = GH.Requests.ForMe()
+                if n > 0 then text = ("%s (%d for you)"):format(text, n) end
+            end
+            out[#out + 1] = { v[1], text }
+        end
+        return out
+    end, function() return state.tab end, function(v) SetTab(v) end)
+    frame.show:SetPoint("LEFT", frame.page, "RIGHT", 16, 0)
+    frame.about = S.Text(bar, 12, SOFT)
+    -- everything under the page bar; the panels cover this area
+    frame.body = CreateFrame("Frame", nil, frame)
+    frame.body:SetPoint("TOPLEFT", 0, -1 - HEAD_H - BAR_H)
+    frame.body:SetPoint("BOTTOMRIGHT")
 
     -- search
     local search = S.EditBox(frame, LIST_W, 24)
-    search:SetPoint("TOPLEFT", 10, -40)
+    search:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 10, -4)
     search:SetSearch()
     search.hint:SetText(HintText())
     search:SetScript("OnTextChanged", function(e)
@@ -2754,7 +2803,7 @@ local function Build()
     strip:SetPoint("BOTTOMRIGHT", -12, 10)
     strip:SetHeight(24)
     S.Tex(strip, "BACKGROUND", T.line):SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 8)
-    d.btnA = S.Button(strip, 80, 22, "")
+    d.btnA = S.Primary(S.Button(strip, 80, 22, ""))
     d.btnA:SetPoint("RIGHT")
     d.btnB = S.Button(strip, 80, 22, "")
     d.btnB:SetPoint("RIGHT", d.btnA, "LEFT", -6, 0)
@@ -2787,6 +2836,7 @@ local function Build()
     BuildOptions()
     BuildAlts()
     BuildCrafter()
+    if GH.HomePanel then frame.home = GH.HomePanel.Build(frame, HEAD_H + 1) end
     if GH.PrepPanel then frame.prep = GH.PrepPanel.Build(frame) end
     if GH.CalPanel then frame.cal = GH.CalPanel.Build(frame) end
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end
@@ -2797,7 +2847,7 @@ local function Build()
         frame.guild:SetText(gn and ("<" .. gn .. ">") or "")
         if GH.NeedsRestart() and not frame.toldRestart then
             frame.toldRestart = true
-            GH.Print("|cffff6060some new parts (like the Roster tab) are missing until you exit and restart World of Warcraft.|r")
+            GH.Print("|cffff6060some new parts (like the Home page) are missing until you exit and restart World of Warcraft.|r")
         end
         if IsInGuild() and C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
         Rebuild()
@@ -2837,6 +2887,7 @@ local function Build()
         end
     end)
     frame:Hide()
+    SetTab(state.tab)
 end
 
 --------------------------------------------------------------------------------
@@ -2869,9 +2920,10 @@ end)
 -- Shift-click an item while the search box has focus: search for it
 if ChatEdit_InsertLink then
     hooksecurefunc("ChatEdit_InsertLink", function(link)
-        if not frame or not frame:IsShown() or not frame.search:HasFocus() or type(link) ~= "string" then return end
-        local name = link:match("%[(.-)%]")
-        if name then frame.search:SetText(name) end
+        if not frame or not frame:IsShown() or type(link) ~= "string" then return end
+        local box = frame.search:HasFocus() and frame.search or (frame.home and frame.home.search:HasFocus() and frame.home.search)
+        local name = box and link:match("%[(.-)%]")
+        if name then box:SetText(name) end
     end)
 end
 
@@ -2893,7 +2945,38 @@ end
 function W.Toggle()
     if not GH.db then return end
     if not frame then Build() end
-    frame:SetShown(not frame:IsShown())
+    if frame:IsShown() then frame:Hide(); return end
+    -- always starts on Home
+    if state.tab ~= "home" then SetTab("home") end
+    frame:Show()
+end
+
+-- from Home: one request, one crafter, or one profession's crafters
+function W.OpenRequest(id)
+    local r = GH.Requests.Get(id)
+    if not r then return end
+    GH.db.settings.reqFilter = "all"
+    W.Open(nil, "requests")
+    frame.reqBtn:Refresh()
+    state.selected, state.req, state.make = r.rc, r.id, r.n
+    Rebuild()
+end
+function W.OpenCrafter(full)
+    GH.db.settings.crProf = nil
+    W.Open(nil, "crafters")
+    frame.crBtn:Refresh()
+    state.crafter = full
+    frame.search:SetText(GH.Short(full))
+    Paint()
+end
+function W.OpenCrafters(pid)
+    GH.db.settings.crProf = pid
+    if GH.db.settings.crFold then GH.db.settings.crFold[pid] = nil end
+    W.Open(nil, "crafters")
+    if frame.search:GetText() ~= "" then frame.search:SetText("") end
+    frame.crBtn:Refresh()
+    state.crafter = nil
+    Rebuild()
 end
 
 -- open on one profession's item types (from the profession window button)

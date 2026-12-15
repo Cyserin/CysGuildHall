@@ -2,6 +2,23 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.6.0
+- **Five tabs instead of nine**: Home, Crafting, Raids, Bank and Members, with Options behind the gear icon. Crafting has a **Show** dropdown (Items we can make, Crafters, Requests, Recipes nobody has) and so does Raids (Calendar, Raid prep). Each page has one line saying what to do there.
+- New **Home** page, where the window now opens:
+  - One **search box** for items, players and professions. Results show as you type; Enter opens the first one.
+  - **Browse by profession**: a tile per crafting profession with its number of crafters. Click one to see its crafts. Cooking, First Aid, Fishing and gathering sit on a line below.
+  - **For you**: craft requests waiting on you and raid prep you claimed but haven't handed in, each with Open.
+  - **Next raid**: date, time, how many of each role are going, and Sign up.
+- **New look**: cooler dark panels with thin quiet lines, white names, and gold only for headings and the main button.
+- Calendar: the New event form has **Your role** and **Post to Discord**. Both are remembered, so a new raid gets your role and is marked for Discord when you add it (it goes out at your next /reload or logout, as before).
+- Calendar: **Post to Discord shows where it stands**. After you mark an event the button stays on "Reload to send" until you do, and a note beside it says Not sent yet, Sent (with the time) or On Discord.
+- Fixed: an event marked for Discord right after it was made could be left out of the next send.
+- Calendar: events you made or signed up for use the role you picked last time, so you don't have to pick it again.
+- The minimap button opens Home; right-click still opens Requests.
+- New chat commands: `/guildhall home`, `crafting`, `crafters` and `raids`. The old ones still work.
+- Fixed: typed text ran under the magnifier in the Crafting search box.
+- Needs a full game restart once (new file `HomePanel.lua`).
+
 ## 1.5.1
 - Fixed: the **Discord post** could show an event a few minutes late (7:02 PM for a 7:00 PM raid). It now shows the exact time set in the calendar.
 - Fixed: **class icons** on the Discord post. Someone who signed up before the bot had them in the guild roster kept a "?" for good; their class now fills in by itself the next time the roster is sent or they click a button.

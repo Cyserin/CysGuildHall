@@ -538,7 +538,7 @@ function M.PaintShop()
                 local m = p and Money(p * left)
                 r.right:SetText(m and (left .. "  " .. m) or tostring(left))
             else
-                r.text:SetTextColor(0.55, 0.55, 0.55)
+                r.text:SetTextColor(0.70, 0.65, 0.55)
                 r.right:SetText("|cff4fd66bgot it|r")
             end
         else

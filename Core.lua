@@ -62,7 +62,7 @@ function GH.VersionNewer(a, b)
 end
 
 function GH.Print(msg)
-    print("|cffd9a421Cys's Guild Hall|r: " .. tostring(msg))
+    print("|cffe8b54aCys's Guild Hall|r: " .. tostring(msg))
 end
 
 --------------------------------------------------------------------------------
@@ -770,7 +770,7 @@ end)
 
 -- Files added in an update only load after a full game restart (a /reload keeps the
 -- old file list). Each release that adds a file lists one table it creates here.
-GH.NEW_FILES = { "RosterPanel" }
+GH.NEW_FILES = { "RosterPanel", "HomePanel" }
 function GH.NeedsRestart()
     for _, k in ipairs(GH.NEW_FILES) do
         if GH[k] == nil then return true end
@@ -874,6 +874,12 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         GH.Print("crafter names on item tooltips " .. (GH.db.settings.tooltip and "on" or "off") .. ".")
     elseif msg == "options" or msg == "settings" or msg == "config" then
         if GH.Window then GH.Window.Open(nil, "options") end
+    elseif msg == "home" then
+        if GH.Window then GH.Window.Open(nil, "home") end
+    elseif msg == "crafting" or msg == "crafts" then
+        if GH.Window then GH.Window.Open(nil, "craft") end
+    elseif msg == "crafters" then
+        if GH.Window then GH.Window.Open(nil, "crafters") end
     elseif msg == "gaps" then
         if GH.Window then GH.Window.Open(nil, "gaps") end
     elseif msg == "bank" or msg == "gbank" then
@@ -881,9 +887,9 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Window then GH.Window.Open(nil, "bank") end
     elseif msg == "requests" then
         if GH.Window then GH.Window.Open(nil, "requests") end
-    elseif msg == "prep" or msg == "raid" or msg == "raidprep" then
+    elseif msg == "prep" or msg == "raidprep" or msg == "raid" then
         if GH.Window then GH.Window.Open(nil, "prep") end
-    elseif msg == "calendar" or msg == "cal" or msg == "events" then
+    elseif msg == "calendar" or msg == "cal" or msg == "events" or msg == "raids" then
         if GH.Window then GH.Window.Open(nil, "cal") end
     elseif msg == "alts" or msg == "main" then
         if GH.Window then GH.Window.OpenAlts() end
@@ -919,7 +925,7 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Comm then GH.Comm.Hello(true) end
         GH.Print("asked the guild for newer crafting data.")
     elseif msg == "help" then
-        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; requests, bank, prep, calendar, roster, officer, alts, mats, shop, gaps, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
+        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; home, crafting, crafters, requests, gaps, calendar, prep, bank, members, officer, alts, mats, shop, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
     elseif msg ~= "" then
         if GH.Window then GH.Window.Open(msg) end
     else

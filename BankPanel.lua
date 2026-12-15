@@ -65,7 +65,7 @@ local function ViewAge()
 end
 
 local function Head(text)
-    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cfff0c24a" .. text .. "|r"
+    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cffe8b54a" .. text .. "|r"
 end
 
 local function Name(id) return GH.Prof.ItemName(id) or ("Item " .. id) end
@@ -136,7 +136,7 @@ local function Craft(id, name)
 end
 
 local TAGS = {
-    known = "|cff8a8a8aKnown|r",
+    known = "|cffb3a78cKnown|r",
     learn = "|cff4ade80Learnable|r",
     nobody = "|cffffa040Unlearned|r",
     reagent = "|cffd6c49eReagent|r",
@@ -237,10 +237,10 @@ function PaintList(list)
             r.icon:SetTexture(it.folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
             r.icon:SetTexCoord(0, 1, 0, 1)
             r.edge:SetColorTexture(0, 0, 0, 0)
-            r.name:SetText("|cfff0c24a" .. it.typ .. "|r")
+            r.name:SetText("|cffe8b54a" .. it.typ .. "|r")
             r.name:SetWidth(226)
             r.tag:SetText("")
-            r.count:SetText("|cfff0c24a" .. it.count .. "|r")
+            r.count:SetText("|cffe8b54a" .. it.count .. "|r")
             r.where:SetText(it.n .. (it.n == 1 and " item" or " items"))
             r.sel:Hide()
         elseif it then
@@ -276,7 +276,7 @@ local function Summary()
     local lines = { Head("Guild bank") }
     if gb and gb.money then
         lines[#lines + 1] = "Gold: " .. Money(gb.money.c)
-            .. ("  |cff8a8a8a(%s%s)|r"):format(Ago(gb.money.rev), gb.money.by and (", " .. GH.Short(gb.money.by)) or "")
+            .. ("  |cffb3a78c(%s%s)|r"):format(Ago(gb.money.rev), gb.money.by and (", " .. GH.Short(gb.money.by)) or "")
     end
     lines[#lines + 1] = " "
     lines[#lines + 1] = Head("Tabs")
@@ -288,10 +288,10 @@ local function Summary()
         if e.t.s then
             local full = e.t.s / GH.Bank.Slots()
             local hex = full >= 0.95 and "ff5050" or full >= 0.8 and "ffa040" or "8a8a8a"
-            slots = ("  |cff8a8a8a\194\183|r  |cff%s%d/%d slots|r"):format(hex, e.t.s, GH.Bank.Slots())
+            slots = ("  |cffb3a78c\194\183|r  |cff%s%d/%d slots|r"):format(hex, e.t.s, GH.Bank.Slots())
         end
         lines[#lines + 1] = ("%s|cffffffff%s|r  |cffd6c49e%d %s|r%s"):format(icon, TabName(e.tab), n, n == 1 and "item" or "items", slots)
-        lines[#lines + 1] = ("      |cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or "")
+        lines[#lines + 1] = ("      |cffb3a78cread|r %s|cffb3a78c%s|r"):format(AgeText(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or "")
     end
     -- recent changes (seen by this client): the net change per item and tab, so something
     -- taken out and put back (-1 then +1) drops out; newest first
@@ -318,21 +318,21 @@ local function Summary()
     local changes = {}
     for i = 1, math.min(8, #kept) do
         local n = kept[i]
-        changes[i] = ("%s  %s  |cff8a8a8a\194\183 %s \194\183 %s|r"):format(
+        changes[i] = ("%s  %s  |cffb3a78c\194\183 %s \194\183 %s|r"):format(
             n.v > 0 and ("|cff4ade80+" .. n.v .. "|r") or ("|cffff6060" .. n.v .. "|r"),
             "|cff" .. QualityHex(n.id) .. Name(n.id) .. "|r", TabName(n.tab), Ago(n.r))
     end
     lines[#lines + 1] = " "
     lines[#lines + 1] = Head("Recent changes")
     if #changes == 0 and #log > 0 then
-        lines[#lines + 1] = "|cff8a8a8aNothing changed overall (what went out came back in).|r"
+        lines[#lines + 1] = "|cffb3a78cNothing changed overall (what went out came back in).|r"
     elseif #changes == 0 then
-        lines[#lines + 1] = "|cff8a8a8aNothing yet. Changes show up here from the next time the bank is read.|r"
+        lines[#lines + 1] = "|cffb3a78cNothing yet. Changes show up here from the next time the bank is read.|r"
     else
         for _, l in ipairs(changes) do lines[#lines + 1] = l end
     end
     lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cff8a8a8aUpdated whenever someone running Guild Hall opens the guild bank.|r"
+    lines[#lines + 1] = "|cffb3a78cUpdated whenever someone running Guild Hall opens the guild bank.|r"
     return table.concat(lines, "\n")
 end
 
@@ -347,15 +347,15 @@ end
 local function LogText()
     local lines = { Head("Bank log") }
     if not GH.Bank.HasLogAPI() then
-        lines[#lines + 1] = "|cff8a8a8aThis game client doesn't provide the guild bank log.|r"
+        lines[#lines + 1] = "|cffb3a78cThis game client doesn't provide the guild bank log.|r"
         return table.concat(lines, "\n")
     end
     local r, by = GH.Bank.LogRead()
     if not r then
-        lines[#lines + 1] = "|cff8a8a8aNothing read yet. Open the guild bank and the log of every tab you can see is read and kept here.|r"
+        lines[#lines + 1] = "|cffb3a78cNothing read yet. Open the guild bank and the log of every tab you can see is read and kept here.|r"
         return table.concat(lines, "\n")
     end
-    lines[#lines + 1] = ("|cff8a8a8aread|r %s|cff8a8a8a%s|r"):format(AgeText(r), by and (" by " .. GH.Short(by)) or "")
+    lines[#lines + 1] = ("|cffb3a78cread|r %s|cffb3a78c%s|r"):format(AgeText(r), by and (" by " .. GH.Short(by)) or "")
     local raw = GH.Bank.BankLog(state.tab ~= 0 and state.tab or nil)
     -- merge repeats (same person, same thing, same tab, same hour): 4x "+20 Chowder" -> "+80 Chowder (4x)"
     local all = {}
@@ -370,7 +370,7 @@ local function LogText()
         end
     end
     local showTab = ShowTabColumn()
-    local gray = "|cff8a8a8a"
+    local gray = "|cffb3a78c"
     local dot = gray .. " \194\183 |r"
     for i = 1, math.min(LOG_LINES, #all) do
         local tab, e = all[i].tab, all[i].e
@@ -395,9 +395,9 @@ local function LogText()
         lines[#lines + 1] = l
     end
     if #all == 0 then
-        lines[#lines + 1] = "|cff8a8a8aNo entries for this tab.|r"
+        lines[#lines + 1] = "|cffb3a78cNo entries for this tab.|r"
     elseif #all > LOG_LINES then
-        lines[#lines + 1] = ("|cff8a8a8aNewest %d of %d (pick a tab to see more)|r"):format(LOG_LINES, #all)
+        lines[#lines + 1] = ("|cffb3a78cNewest %d of %d (pick a tab to see more)|r"):format(LOG_LINES, #all)
     end
     return table.concat(lines, "\n")
 end
@@ -407,13 +407,13 @@ local function People(list, skill)
     local names = {}
     for i = 1, math.min(6, #list) do
         local c = list[i]
-        local r, g, b = 0.55, 0.55, 0.55
+        local r, g, b = 0.70, 0.65, 0.55
         if c.online then r, g, b = GH.ClassColor(c.name) end
         names[i] = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, GH.Short(c.name))
-            .. ((skill and c.s and c.s > 0) and (" |cff8a8a8a(" .. c.s .. ")|r") or "")
+            .. ((skill and c.s and c.s > 0) and (" |cffb3a78c(" .. c.s .. ")|r") or "")
     end
     local t = table.concat(names, ", ")
-    if #list > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#list - 6) end
+    if #list > 6 then t = t .. (" |cffb3a78c+%d|r"):format(#list - 6) end
     return t
 end
 
@@ -457,7 +457,7 @@ local function PaintDetail()
     for _, e in ipairs(GH.Bank.Tabs()) do
         if e.t.items and e.t.items[id] and (not oldest or (e.t.rev or 0) < oldest) then oldest = e.t.rev or 0 end
     end
-    d.sub:SetText(("In the guild bank: |cffffffff%d|r  |cff8a8a8aas of|r %s"):format(GH.Bank.Count(id), oldest and AgeText(oldest) or ""))
+    d.sub:SetText(("In the guild bank: |cffffffff%d|r  |cffb3a78cas of|r %s"):format(GH.Bank.Count(id), oldest and AgeText(oldest) or ""))
     local rid = CraftRecipe(id)
     d.btn.rid = rid
     d.btn:SetShown(rid ~= nil and GH.Guild() ~= nil)
@@ -467,7 +467,7 @@ local function PaintDetail()
     local lines = { Head("By tab") }
     for _, e in ipairs(GH.Bank.Tabs()) do
         local c = e.t.items and e.t.items[id]
-        if c then lines[#lines + 1] = ("%s  |cffffffff%d|r  |cff8a8a8a(read|r %s|cff8a8a8a)|r"):format(TabName(e.tab), c, AgeText(e.t.rev)) end
+        if c then lines[#lines + 1] = ("%s  |cffffffff%d|r  |cffb3a78c(read|r %s|cffb3a78c)|r"):format(TabName(e.tab), c, AgeText(e.t.rev)) end
     end
     local mine = C_Item.GetItemCount(id, true) or 0
     lines[#lines + 1] = " "
@@ -479,12 +479,12 @@ local function PaintDetail()
         local names = {}
         for i = 1, math.min(8, #crafters) do
             local c = crafters[i]
-            local r, g, b = 0.55, 0.55, 0.55
+            local r, g, b = 0.70, 0.65, 0.55
             if c.online then r, g, b = GH.ClassColor(c.name) end
             names[i] = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, GH.Short(c.name))
         end
         local t = table.concat(names, ", ")
-        if #crafters > 8 then t = t .. (" |cff8a8a8a+%d|r"):format(#crafters - 8) end
+        if #crafters > 8 then t = t .. (" |cffb3a78c+%d|r"):format(#crafters - 8) end
         lines[#lines + 1] = t
     end
     local kind, ids = Craft(id, Name(id))
@@ -493,15 +493,15 @@ local function PaintDetail()
         for _, rid in ipairs(ids) do
             local knows, learners, pid = GH.Index.Learners(rid)
             lines[#lines + 1] = " "
-            lines[#lines + 1] = Head("Teaches: " .. GH.Index.RecipeName(rid) .. (pid and ("  |cff8a8a8a(" .. GH.ProfName(pid) .. ")|r") or ""))
+            lines[#lines + 1] = Head("Teaches: " .. GH.Index.RecipeName(rid) .. (pid and ("  |cffb3a78c(" .. GH.ProfName(pid) .. ")|r") or ""))
             if #knows > 0 then
-                lines[#lines + 1] = "|cff8a8a8aKnown by|r " .. People(knows)
+                lines[#lines + 1] = "|cffb3a78cKnown by|r " .. People(knows)
             end
             if #learners > 0 then
                 lines[#lines + 1] = "|cff4ade80Could learn it|r " .. People(learners, true)
             elseif #knows == 0 then
                 lines[#lines + 1] = pid and "|cffffa040Nobody in the guild has this profession yet.|r"
-                    or "|cff8a8a8aProfession not known yet (shows once someone shares that profession's full list).|r"
+                    or "|cffb3a78cProfession not known yet (shows once someone shares that profession's full list).|r"
             end
         end
     elseif kind == "reagent" then
@@ -518,7 +518,7 @@ local function PaintDetail()
             local shown = {}
             for i = 1, math.min(6, #names) do shown[i] = names[i] end
             local t = "|cff" .. hex .. table.concat(shown, ", ") .. "|r"
-            if #names > 6 then t = t .. (" |cff8a8a8a+%d|r"):format(#names - 6) end
+            if #names > 6 then t = t .. (" |cffb3a78c+%d|r"):format(#names - 6) end
             return t
         end
         local known, gap = Names(ids.known), Names(ids.gap)
@@ -528,7 +528,7 @@ local function PaintDetail()
             lines[#lines + 1] = Line(known, "d6c49e")
         else
             lines[#lines + 1] = Head("Used in guild recipes")
-            lines[#lines + 1] = "|cff8a8a8aNo recipe anyone in the guild knows uses it yet.|r"
+            lines[#lines + 1] = "|cffb3a78cNo recipe anyone in the guild knows uses it yet.|r"
         end
         if #gap > 0 then
             lines[#lines + 1] = ("|cffffa040Also in %d %s nobody has learned:|r"):format(#gap, #gap == 1 and "recipe" or "recipes")
@@ -536,7 +536,7 @@ local function PaintDetail()
         end
     end
     lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cff8a8a8aShift-click a line to link the item in chat. Click it again to go back to the bank summary.|r"
+    lines[#lines + 1] = "|cffb3a78cShift-click a line to link the item in chat. Click it again to go back to the bank summary.|r"
     d.text:SetText(table.concat(lines, "\n"))
 end
 
@@ -565,10 +565,10 @@ function Paint()
     else
         local text = "Bank data updated " .. AgeText(new) .. (by and (" by |cffffffff" .. GH.Short(by) .. "|r") or "")
         if new - old.rev >= 3600 then
-            text = text .. ("  |cff8a8a8a(oldest: %s,|r %s|cff8a8a8a)|r"):format(TabName(old.tab), AgeText(old.rev))
+            text = text .. ("  |cffb3a78c(oldest: %s,|r %s|cffb3a78c)|r"):format(TabName(old.tab), AgeText(old.rev))
         end
         if GetServerTime() - old.rev >= 86400 then
-            text = text .. "  |cff8a8a8a- open the guild bank to refresh|r"
+            text = text .. "  |cffb3a78c- open the guild bank to refresh|r"
         end
         panel.age:SetText(text)
     end
@@ -582,8 +582,8 @@ UI.Paint = function() Paint() end
 function UI.Build(frame)
     local T = S.T()
     panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", 2, -31)
-    panel:SetPoint("BOTTOMRIGHT", -2, 2)
+    panel:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    panel:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     panel:SetFrameLevel(frame:GetFrameLevel() + 30)
     panel:EnableMouse(true)
     S.Tex(panel, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()

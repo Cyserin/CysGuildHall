@@ -204,6 +204,21 @@ function P.All()
     return out
 end
 
+-- What you claimed and have not handed in yet: { t, item, owe, made } soonest due first
+function P.Owed()
+    local out = {}
+    for _, t in ipairs(P.All()) do
+        for _, p in ipairs((P.Parts(t))) do
+            local cl = P.MyClaim(t.id, p.item)
+            local a, d = cl and cl.a or 0, cl and cl.d or 0
+            if a > d then
+                out[#out + 1] = { t = t, item = p.item, owe = a - d, made = math.max(0, (cl.m or 0) - d) }
+            end
+        end
+    end
+    return out
+end
+
 --------------------------------------------------------------------------------
 -- Changing (sends to the guild)
 --------------------------------------------------------------------------------
@@ -368,7 +383,7 @@ function P.ReceiveTarget(t, sender)
     -- a fresh target (not an old one synced at login)
     if not have and t.st == "a" and t.by ~= GH.Me() and GetServerTime() - (t.at or 0) < 1800 then
         local text = ("%s set a raid prep target: %dx %s."):format(GH.Short(t.by), t.n, Name(t.it))
-        if GH.db.settings.notify then GH.Print(text .. " |cffd9a421/guildhall prep|r to claim a part.") end
+        if GH.db.settings.notify then GH.Print(text .. " |cffe8b54a/guildhall prep|r to claim a part.") end
         if GH.Toast then
             GH.Toast.Add(("|cffffd100%s|r set a raid prep target: %dx %s."):format(GH.Short(t.by), t.n, Name(t.it)), Icon(t.it), nil, OpenPrep)
         end

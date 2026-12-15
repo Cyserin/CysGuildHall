@@ -51,7 +51,7 @@ end
 
 -- gold-tick section heading inside a text block (same look as S.Heading)
 local function Head(text)
-    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cfff0c24a" .. text .. "|r"
+    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cffe8b54a" .. text .. "|r"
 end
 
 -- zone of the character a player is on right now
@@ -327,7 +327,7 @@ local function PaintOfficer()
         if d then
             row.name:SetText("|cff" .. ClassHex(d.e.class) .. GH.Short(d.full) .. "|r")
             row.lvl:SetText(d.e.level or "")
-            row.rank:SetText((d.e.rankName or RankName(d.e.rank)) .. " |cffd9a421>|r " .. RankName(d.to))
+            row.rank:SetText((d.e.rankName or RankName(d.e.rank)) .. " |cffe8b54a>|r " .. RankName(d.to))
             row.btn:SetActive(canP)
         end
     end
@@ -347,7 +347,7 @@ local function PaintOfficer()
         row.data = d
         row:SetShown(d and true or false)
         if d then
-            row.name:SetText("|cff" .. ClassHex(d.e.class) .. GH.Short(d.full) .. "|r" .. (d.main and "  |cff8a8a8aalt|r" or ""))
+            row.name:SetText("|cff" .. ClassHex(d.e.class) .. GH.Short(d.full) .. "|r" .. (d.main and "  |cffb3a78calt|r" or ""))
             row.lvl:SetText(d.e.level or "")
             row.rank:SetText(d.e.rankName or "")
             row.last:SetText(LastText({ lastH = d.lastH }))
@@ -403,9 +403,9 @@ local function PaintDetail(p)
 
     local lines = {}
     local function Add(s) lines[#lines + 1] = s end
-    if e.note and e.note ~= "" then Add("|cffd9a421Note:|r " .. e.note) end
-    if e.onote and e.onote ~= "" then Add("|cffd9a421Officer note:|r " .. e.onote) end
-    Add(p.ver and ("|cffd9a421Cys's Guild Hall|r " .. (p.ver == "?" and "" or p.ver)) or "|cff8a8a8aDoesn't run Cys's Guild Hall|r")
+    if e.note and e.note ~= "" then Add("|cffe8b54aNote:|r " .. e.note) end
+    if e.onote and e.onote ~= "" then Add("|cffe8b54aOfficer note:|r " .. e.onote) end
+    Add(p.ver and ("|cffe8b54aCys's Guild Hall|r " .. (p.ver == "?" and "" or p.ver)) or "|cffb3a78cDoesn't run Cys's Guild Hall|r")
     Add(" ")
     Add(Head("Professions"))
     -- professions per character (main first, then alts)
@@ -415,7 +415,7 @@ local function PaintDetail(p)
         if pr and next(pr) then
             any = true
             local ce = GH.roster[c] or {}
-            Add("|cff" .. ClassHex(ce.class) .. GH.Short(c) .. "|r" .. (ce.level and ("  |cff8a8a8a" .. ce.level .. "|r") or ""))
+            Add("|cff" .. ClassHex(ce.class) .. GH.Short(c) .. "|r" .. (ce.level and ("  |cffb3a78c" .. ce.level .. "|r") or ""))
             local pids = {}
             for pid in pairs(pr) do pids[#pids + 1] = pid end
             table.sort(pids, function(a, b) return (pr[a].s or 0) > (pr[b].s or 0) or ((pr[a].s or 0) == (pr[b].s or 0) and a < b) end)
@@ -428,7 +428,7 @@ local function PaintDetail(p)
         end
     end
     if not any then
-        Add(p.ver and "|cff8a8a8aNo professions shared yet.|r" or "|cff8a8a8aProfessions show for members who run Cys's Guild Hall.|r")
+        Add(p.ver and "|cffb3a78cNo professions shared yet.|r" or "|cffb3a78cProfessions show for members who run Cys's Guild Hall.|r")
     end
     -- alts without professions still listed
     local bare = {}
@@ -436,7 +436,7 @@ local function PaintDetail(p)
         local pr = Profs(a)
         if not pr or not next(pr) then
             local ae = GH.roster[a] or {}
-            bare[#bare + 1] = "|cff" .. ClassHex(ae.class) .. GH.Short(a) .. "|r" .. (ae.level and ("  |cff8a8a8a" .. ae.level .. "|r") or "") .. (ae.online and "  |cff4fd66bonline|r" or "")
+            bare[#bare + 1] = "|cff" .. ClassHex(ae.class) .. GH.Short(a) .. "|r" .. (ae.level and ("  |cffb3a78c" .. ae.level .. "|r") or "") .. (ae.online and "  |cff4fd66bonline|r" or "")
         end
     end
     if #bare > 0 then
@@ -459,7 +459,7 @@ function PaintList(list)
             local e = p.e
             SetClassIcon(r.cls, e.class)
             local name = GH.Short(p.full)
-            if not p.online then name = "|cff8a8a8a" .. name .. "|r" else name = "|cff" .. ClassHex(e.class) .. name .. "|r" end
+            if not p.online then name = "|cffb3a78c" .. name .. "|r" else name = "|cff" .. ClassHex(e.class) .. name .. "|r" end
             r.name:SetText(name .. (#p.alts > 0 and ("  |cffd6c49e+" .. #p.alts .. "|r") or ""))
             r.logo:SetShown(p.ver and true or false)
             r.lvl:SetText(e.level or "")
@@ -515,6 +515,20 @@ function UI.SetView(v)
     Paint()
 end
 
+UI.ProfIcon = ProfIcon
+
+-- open the Members tab on one player (Home search)
+function UI.Select(full)
+    UI.SetView("members")
+    if GH.Window then GH.Window.Open(nil, "roster") end
+    if not panel then return end
+    state.online, state.offset = false, 0
+    if panel.onlineCheck then panel.onlineCheck:Refresh() end
+    state.sel = GH.MainOf(full) or full
+    panel.search:SetText(GH.Short(full))
+    Paint()
+end
+
 local paintTimer
 function UI.PaintSoon()
     if not panel or not panel:IsShown() or paintTimer then return end
@@ -533,8 +547,8 @@ GH.Listen("ALTS", UI.PaintSoon)
 function UI.Build(frame)
     local T = S.T()
     panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", 2, -31)
-    panel:SetPoint("BOTTOMRIGHT", -2, 2)
+    panel:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    panel:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     panel:SetFrameLevel(frame:GetFrameLevel() + 30)
     panel:EnableMouse(true)
     S.Tex(panel, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
@@ -562,6 +576,7 @@ function UI.Build(frame)
         state.offset = 0
         Paint()
     end)
+    panel.onlineCheck = onl
     onl:SetPoint("LEFT", search, "RIGHT", 8, 0)
     local sort = S.Dropdown(panel, 96, 22, function()
         return { { "online", "Last online" }, { "name", "Name" }, { "level", "Level" }, { "rank", "Rank" } }
@@ -692,7 +707,7 @@ function UI.Build(frame)
                 GameTooltip:AddLine("Online" .. who .. (ZoneOf(p) and ("  -  " .. ZoneOf(p)) or ""), 0.31, 0.84, 0.42)
             else
                 local t = LastText({ lastH = p.lastH })
-                GameTooltip:AddLine(t ~= "" and ("Last on " .. t .. " ago") or "Offline", 0.55, 0.55, 0.55)
+                GameTooltip:AddLine(t ~= "" and ("Last on " .. t .. " ago") or "Offline", 0.70, 0.65, 0.55)
             end
             for _, pid in ipairs(p.pids) do GameTooltip:AddLine(GH.ProfName(pid), 0.84, 0.77, 0.62) end
             GameTooltip:Show()

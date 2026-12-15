@@ -467,7 +467,7 @@ local function MarkRecipes(kind, wanted, verb)
         end
         if next(seen) then GH.Fire("DATA") end
         if new > 0 then
-            GH.Print(("%s %s %d recipe%s: marked on the Gaps tab."):format(who, verb, new, new == 1 and "" or "s"))
+            GH.Print(("%s %s %d recipe%s: see Crafting > Recipes nobody has."):format(who, verb, new, new == 1 and "" or "s"))
         end
     end
     Step()

@@ -253,7 +253,7 @@ function Paint()
     elseif not AltsDone() then
         frame.step:SetText("STEP 2 OF 3")
         frame.text:SetText("Do you play alts in this guild? Pick your main and add your alts, "
-            .. "so guildmates see them grouped under your main in the Roster and Can make it.")
+            .. "so guildmates see them grouped under your main on the Members tab and in Can make it.")
         Place(frame.step)
         Place(frame.text, 8)
         local a = frame.alts
@@ -337,7 +337,7 @@ function Paint()
         end
         frame.main:SetScript("OnClick", function()
             frame:Hide()
-            if GH.Window then GH.Window.Open(nil, "craft") end
+            if GH.Window then GH.Window.Open(nil, "home") end
         end)
     end
     frame.body:SetHeight(math.max(10, y))

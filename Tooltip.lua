@@ -20,7 +20,7 @@ local function AddLine(tooltip, data)
     -- raid prep targets this item is part of
     local prep = GH.Prep and GH.Prep.TooltipLines(id)
     for _, line in ipairs(prep or {}) do
-        tooltip:AddLine("|cffd9a421Raid prep:|r " .. line, 1, 1, 1, true)
+        tooltip:AddLine("|cffe8b54aRaid prep:|r " .. line, 1, 1, 1, true)
     end
     -- guild bank stock (shared by whoever opened the bank last)
     local gb = GH.Bank and GH.Bank.Count(id) or 0
@@ -36,21 +36,21 @@ local function AddLine(tooltip, data)
             local days = math.floor(d / 86400)
             age = (" |cff%s(%d %s ago)|r"):format(d >= 7 * 86400 and "ff5050" or "ffa040", days, days == 1 and "day" or "days")
         end
-        tooltip:AddLine(("|cffd9a421Guild bank:|r %d"):format(gb) .. age, 1, 1, 1)
+        tooltip:AddLine(("|cffe8b54aGuild bank:|r %d"):format(gb) .. age, 1, 1, 1)
     end
     local crafters = GH.Index.CraftersOfItem(id)
     if not crafters or #crafters == 0 then return end
     local names = {}
     for i = 1, math.min(4, #crafters) do
         local c = crafters[i]
-        local r, g, b = 0.55, 0.55, 0.55   -- offline: grey
+        local r, g, b = 0.70, 0.65, 0.55   -- offline: grey
         if c.online then r, g, b = GH.ClassColor(c.name) end
-        local extra = c.altOf and (" |cff8a8a8a(alt of " .. GH.Short(c.altOf) .. ")|r") or ""
+        local extra = c.altOf and (" |cffb3a78c(alt of " .. GH.Short(c.altOf) .. ")|r") or ""
         names[i] = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, GH.Short(c.name)) .. extra
     end
     local text = table.concat(names, ", ")
-    if #crafters > 4 then text = text .. (" |cff8a8a8a+%d|r"):format(#crafters - 4) end
-    tooltip:AddLine("|cffd9a421Guild crafters:|r " .. text, 1, 1, 1, true)
+    if #crafters > 4 then text = text .. (" |cffb3a78c+%d|r"):format(#crafters - 4) end
+    tooltip:AddLine("|cffe8b54aGuild crafters:|r " .. text, 1, 1, 1, true)
 end
 
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum.TooltipDataType then

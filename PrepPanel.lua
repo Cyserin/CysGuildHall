@@ -151,6 +151,13 @@ local function AddTarget()
     end
 end
 
+-- open Raid Prep on one target, with one of its parts picked (Home)
+function UI.Select(tid, item)
+    state.sel, state.focus = tid, item
+    if GH.Window and GH.Window.Open then GH.Window.Open(nil, "prep") end
+    UI.Paint()
+end
+
 -- From the Crafting tab (officers): put an item in the New target box
 function UI.Prefill(itemID)
     if not panel or not itemID then return end
@@ -296,7 +303,7 @@ local function PaintDetail(t)
         local cl = who[i]
         if cl then
             row:Show()
-            local r, g, b = 0.55, 0.55, 0.55
+            local r, g, b = 0.70, 0.65, 0.55
             if GH.IsOnline(cl.w) or cl.w == GH.Me() then r, g, b = GH.ClassColor(cl.w) end
             row.text:SetText("|cff" .. Hex(r, g, b) .. GH.Short(cl.w) .. "|r")
             local a, dl, m = cl.a or 0, cl.d or 0, math.max(cl.m or 0, cl.d or 0)
@@ -406,8 +413,8 @@ end
 function UI.Build(frame)
     local T = S.T()
     panel = CreateFrame("Frame", nil, frame)
-    panel:SetPoint("TOPLEFT", 2, -31)
-    panel:SetPoint("BOTTOMRIGHT", -2, 2)
+    panel:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 2, 0)
+    panel:SetPoint("BOTTOMRIGHT", frame.body, "BOTTOMRIGHT", -2, 2)
     panel:SetFrameLevel(frame:GetFrameLevel() + 30)
     panel:EnableMouse(true)
     S.Tex(panel, "BACKGROUND", { T.bg[1], T.bg[2], T.bg[3], 1 }):SetAllPoints()
