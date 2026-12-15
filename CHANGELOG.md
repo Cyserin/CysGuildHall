@@ -3,12 +3,17 @@
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
 ## 1.7.0
-- **New Crafting page**: pick a profession and its items are right there under folding categories (Plate Chest, Two-Handed Axes...), with the first one already open on the right. Click a category to open or close it. Profession and Type are dropdowns at the top too. **Up to my level** in the search box leaves only what you can use, best first, in every category. Rows are bigger, with one fact each: how many people can make it, and a green dot when one of them is online.
+- **New Crafting page**: pick a profession and its items are right there under folding categories (Plate Chest, Two-Handed Axes...), with the first one already open on the right. Click a category to open or close it, and the line at the top of the list to go back. Profession and Type are dropdowns at the top too. **Up to my level** in the search box leaves only what you can use, best first, in every category. Rows are bigger, with one fact each: how many people can make it, and a green dot when one of them is online.
 - **Specializations**: Guild Hall now knows who is an Armorsmith, Weaponsmith, Axesmith, Hammersmith, Swordsmith, Gnomish or Goblin engineer, or Dragonscale, Elemental or Tribal leatherworker.
   - It shows in blue next to the crafter's name on Crafting and Members, and in crafter tooltips.
   - Items only one specialization can make say so ("Armorsmith only").
   - With Blacksmithing, Engineering or Leatherworking picked, a **specialization dropdown** shows just those items. Under Crafters it shows just those people.
   - Each player's addon reads their own, so a guildmate shows up once they run 1.7.0 and log in.
+- **New Raids page**: a real **month calendar** with your guild's events on their days, and the picked one on the right.
+  - The bar beside an event is green when you're in, yellow for tentative, tan when you haven't signed up. Past raids stay on the calendar, dimmed, so you can look back at who came. The dropdown on top shows last month, this month or next month.
+  - **Who is coming** is now a column per role: Tanks, Healers, Melee and Ranged. Flex, No role picked, Tentative and Not coming each get a line below. Hover a name for level and status.
+  - **Sign up** is the gold button, with your role right beside it.
+  - Officers: the form is out of the way until you click **New event** or a day on the calendar. While it's open, click any day to pick it.
 - The item page: **Who can make it** has a Whisper button for everyone online and "3 d ago" for the rest, and **Request this craft** is always in the same spot.
 - Recipes nobody has: opens on a profession's missing recipes, with the same dropdowns. The profession dropdown shows how many each one is missing.
 - Typing in the search box still searches the whole guild. Your dropdowns come back when you clear it.

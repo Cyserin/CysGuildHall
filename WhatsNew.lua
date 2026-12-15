@@ -17,6 +17,8 @@ WN.ENTRIES = {
             "With Blacksmithing, Engineering or Leatherworking picked, a specialization dropdown shows just those items, or just those crafters. Guildmates show up once they run 1.7.0.",
         },
         improved = {
+            "New Raids page: a month calendar with the guild's events on their days. Click one to sign up and see who is coming, in columns for Tanks, Healers, Melee and Ranged.",
+            "Officers: click New event, or any day on the calendar, to plan a raid. The form stays out of the way until then.",
             "New Crafting page: pick a profession and its items sit under folding categories (Plate Chest, Two-Handed Axes...). Up to my level leaves only what you can use.",
             "Who can make it has a Whisper button for everyone online, and Request this craft is always in the same spot.",
             "Recipes nobody has uses the same dropdowns and shows how many recipes each profession is missing.",

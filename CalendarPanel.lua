@@ -1,8 +1,8 @@
 --------------------------------------------------------------------------------
--- Cys's Guild Hall - Calendar tab
--- Left: the guild's events for the next 30 days (from the game's own calendar),
--- officers add new ones at the bottom. Right: the picked event, your answer
--- (sign up / tentative / remove, or accept / tentative / decline) and who is coming.
+-- Cys's Guild Hall - Raids page (calendar)
+-- Left: a month grid with the guild's events on their days (from the game's own calendar).
+-- Right: the picked event, your answer (role + sign up) and who is coming, one column per
+-- role. Officers get a New event button; its form takes the right side while it is open.
 -- Everything goes through C_Calendar, so players without the addon see the same
 -- events in the game's calendar. Event creators / moderators can edit or delete from
 -- here; Raid Prep targets due that day show on the event; a pop-up reminds you 15
@@ -14,15 +14,18 @@ local UI = {}
 GH.CalPanel = UI
 
 local SOFT = { 0.84, 0.77, 0.62, 1 }
-local LIST_ROWS, LIST_H = 7, 32
-local WHO_ROWS, WHO_H = 10, 18
-local DAYS_AHEAD = 30
+local CELL_W, GRID_H = 54, 336   -- one day; all weeks together
+local CHIPS = 3                  -- events shown per day (the mouse wheel shows the rest)
+local ROW_H = 16                 -- one name in Who is coming
+local DETAIL_H = 417
 
 local panel
-local state = { sel = nil, offset = 0, whoOff = 0, events = {}, opened = nil, info = nil, invites = nil, locked = false,
+-- view = the month shown, counted from this one (-1, 0 or 1); formOpen = New event / Edit is open
+local state = { sel = nil, view = 0, formOpen = false, whoOff = 0, events = {}, opened = nil, info = nil, invites = nil, locked = false,
     form = { kind = "s", type = 0, day = 0, hour = 7, min = 0, ampm = "PM" } }
 
 local WD = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 local MON = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local TYPES = { [0] = "Raid", "Dungeon", "PvP", "Meeting", "Other" }
 local ICONS = { [0] = 236454, 237021, 236396, 133734, 134400 }
@@ -51,6 +54,7 @@ local ROLE = {
 }
 -- "D" (DPS) from 1.4 and older, or from guildmates still on it, counts as Melee
 local ROLE_ITEMS = { { "T", "Tank" }, { "H", "Healer" }, { "M", "Melee" }, { "R", "Ranged" }, { "F", "Flex" } }
+local COLUMNS = { { "T", "Tanks" }, { "H", "Healers" }, { "M", "Melee" }, { "R", "Ranged" } }
 local function NormRole(r)
     if r == "D" then return "M" end
     return ROLE[r or ""] and r or nil
@@ -207,32 +211,32 @@ local function Scan()
     local cur = C_Calendar.GetMonthInfo(0)
     if cur.month ~= now.month or cur.year ~= now.year then C_Calendar.SetAbsMonth(now.month, now.year) end
     local nowK = Key(now.year, now.month, now.monthDay) * 10000 + now.hour * 100 + now.minute
-    local ey, em, ed = DayAfter(now, DAYS_AHEAD)
-    local endK = Key(ey, em, ed)
     local out = {}
-    for off = 0, 1 do
+    local function Month(off)
         local mi = C_Calendar.GetMonthInfo(off)
-        for day = (off == 0 and now.monthDay or 1), mi.numDays do
+        for day = 1, mi.numDays do
             for i = 1, C_Calendar.GetNumDayEvents(off, day) do
                 local e = C_Calendar.GetDayEvent(off, day, i)
                 local ct = e and e.calendarType
                 if (ct == "GUILD_EVENT" or ct == "GUILD_ANNOUNCEMENT") and e.sequenceType ~= "END" and e.sequenceType ~= "ONGOING" then
                     local st = e.startTime
-                    local dk = Key(st.year, st.month, st.monthDay)
-                    local k = dk * 10000 + st.hour * 100 + st.minute
-                    -- keep events that started under an hour ago
-                    if k >= nowK - 100 and dk <= endK then
-                        out[#out + 1] = {
-                            key = (tostring(e.eventID or ((e.title or "") .. k)):gsub("~", ""):sub(1, 40)), off = off, day = day, idx = i, k = k,
-                            title = e.title or "?", t = st, type = e.eventType, ct = ct, it = e.inviteType,
-                            st = e.inviteStatus, by = e.invitedBy, icon = e.iconTexture, mod = e.modStatus,
-                            past = k < nowK,
-                        }
-                    end
+                    local k = Key(st.year, st.month, st.monthDay) * 10000 + st.hour * 100 + st.minute
+                    out[#out + 1] = {
+                        key = (tostring(e.eventID or ((e.title or "") .. k)):gsub("~", ""):sub(1, 40)), off = off, day = day, idx = i, k = k,
+                        title = e.title or "?", t = st, type = e.eventType, ct = ct, it = e.inviteType,
+                        st = e.inviteStatus, by = e.invitedBy, icon = e.iconTexture, mod = e.modStatus,
+                        past = k < nowK,
+                        -- over: started more than an hour ago
+                        over = k < nowK - 100,
+                    }
                 end
             end
         end
     end
+    Month(0)
+    Month(1)
+    -- last month, and the days of the months around it that the grid shows
+    for _, off in ipairs({ -1, -2, 2 }) do pcall(Month, off) end
     table.sort(out, function(a, b)
         if a.k ~= b.k then return a.k < b.k end
         if a.title ~= b.title then return a.title < b.title end
@@ -326,6 +330,7 @@ function Added()
                 Mark(e)
             end
             state.sel, state.tried = e.key, nil
+            if e.off >= -1 and e.off <= 1 then state.view = e.off end
             state.tellDisc = a.disc and e.key or nil
             Msg(a.disc and ("Added " .. a.title .. ". Getting it ready for Discord...") or ("Added " .. a.title .. "."))
             return
@@ -479,13 +484,23 @@ local function Count(e, list)
     GH.Fire("CALREAD")
 end
 
+-- raids often share a title from week to week: then the day has to match too
+local function OtherDay(e, info)
+    local t = info.time
+    if type(t) ~= "table" or not t.monthDay then return false end
+    for _, x in ipairs(state.events) do
+        if x ~= e and x.title == e.title then return t.monthDay ~= e.t.monthDay or t.month ~= e.t.month end
+    end
+    return false
+end
+
 local function ReadOpen()
     if not state.opened or not C_Calendar.IsEventOpen() then return end
     local ok = pcall(function()
         local info = C_Calendar.GetEventInfo()
         local e = Selected()
         -- another addon / the game's calendar opened a different event
-        if not info or (e and info.title ~= e.title) then state.opened = nil; return end
+        if not info or (e and (info.title ~= e.title or OtherDay(e, info))) then state.opened = nil; return end
         state.info = info
         -- you are coming (or made the event) without a role yet: use the one you picked last time
         if e and not e.past and e.ct == "GUILD_EVENT" and (e.st == 1 or e.st == 3 or e.st == 6) then AutoRole(e.key) end
@@ -519,10 +534,14 @@ local function Act(fn)
     if not ok then Msg("The game would not take that: " .. tostring(err), true) else Msg("") end
 end
 
-local function Buttons(e)
+-- your role, the gold button (Sign up / Accept) and the plain ones, in a row at y.
+-- Returns false when there is nothing to answer.
+local function Buttons(e, y)
     local d = panel.detail
+    d.main:Hide()
+    d.roleDrop:Hide()
     for _, b in ipairs(d.acts) do b:Hide() end
-    if not e or e.ct == "GUILD_ANNOUNCEMENT" or e.past then return end
+    if not e or e.ct == "GUILD_ANNOUNCEMENT" or e.past then return false end
     local st = e.st
     local set = {}
     if e.it == SIGNUP then
@@ -536,10 +555,20 @@ local function Buttons(e)
         if st ~= 8 then set[#set + 1] = { "Tentative", C_Calendar.EventTentative } end
         if st ~= 2 then set[#set + 1] = { "Decline", C_Calendar.EventDecline } end
     end
-    local prev
-    for i = #set, 1, -1 do
-        local b = d.acts[i]
-        local label, fn = set[i][1], set[i][2]
+    d.roleDrop:ClearAllPoints()
+    d.roleDrop:SetPoint("TOPLEFT", d.body, "TOPLEFT", 12, y)
+    d.roleDrop:Refresh()
+    d.roleDrop:Show()
+    local prev, plain = d.roleDrop, 0
+    for _, a in ipairs(set) do
+        local label, fn = a[1], a[2]
+        local b
+        if label == "Sign up" or label == "Accept" then
+            b = d.main
+        else
+            plain = plain + 1
+            b = d.acts[plain]
+        end
         b:SetLabel(label)
         local yes = label == "Sign up" or label == "Tentative" or label == "Accept"
         b:SetScript("OnClick", function()
@@ -547,10 +576,11 @@ local function Buttons(e)
             if yes then AutoRole(e.key) end
         end)
         b:ClearAllPoints()
-        if prev then b:SetPoint("RIGHT", prev, "LEFT", -4, 0) else b:SetPoint("TOPRIGHT", d.body, "TOPRIGHT", -10, d.actY) end
+        b:SetPoint("LEFT", prev, "RIGHT", 6, 0)
         b:Show()
         prev = b
     end
+    return true
 end
 
 --------------------------------------------------------------------------------
@@ -597,6 +627,7 @@ local function Save()
         if C_Calendar.EventHaveSettingsChanged() then C_Calendar.UpdateEvent() end
     end)
     if not ok then Msg("The game would not take it: " .. tostring(err), true); return end
+    state.view = math.max(-1, math.min(1, (y - now.year) * 12 + m - now.month))
     ExitEdit()
     Msg("Saved " .. title .. ".")
 end
@@ -637,130 +668,256 @@ local function Create()
         for _, e in ipairs(state.events) do old[e.key] = true end
         state.added = { title = title, k = Key(y, m, d) * 10000 + h * 100 + f.min, role = LastRole(), disc = WantDisc(), at = GetTime(), old = old }
     end
-    panel.titleBox:SetText("")
-    panel.descBox:SetText("")
+    state.view = math.max(-1, math.min(1, (y - now.year) * 12 + m - now.month))
+    ExitEdit()
     Msg("Added " .. title .. ". It shows up in a moment.")
 end
 
 --------------------------------------------------------------------------------
 -- Paint
 --------------------------------------------------------------------------------
-local function PaintList()
-    local list = state.events
-    local maxOff = math.max(0, #list - LIST_ROWS)
-    if state.offset > maxOff then state.offset = maxOff end
-    for i = 1, LIST_ROWS do
-        local row = panel.rows[i]
-        local e = list[state.offset + i]
-        row.data = e
-        if e then
-            row:Show()
-            row.icon:SetTexture(e.icon or ICONS[e.type] or 134400)
-            row.text:SetText(e.title)
-            row.when:SetText(WhenText(e.t) .. "  |cffb3a78c" .. (e.ct == "GUILD_ANNOUNCEMENT" and "Announcement" or (TYPES[e.type] or "")) .. "|r")
-            row.right:SetText(e.ct == "GUILD_ANNOUNCEMENT" and "" or StatusText(e.st))
-            row.sel:SetShown(e.key == state.sel)
-        else
-            row:Hide()
-        end
-    end
-    local empty
-    if state.locked then
-        empty = "The calendar can't be read right now.\nIt refreshes after combat."
-    elseif #list == 0 then
-        empty = "No guild events in the next 30 days."
-    end
-    panel.empty:SetText(empty or "")
-    panel.more:SetText(#list > LIST_ROWS and ("%d events - scroll for more"):format(#list) or "")
+local function Short12(t)
+    local h = t.hour % 12
+    if h == 0 then h = 12 end
+    return (t.minute > 0 and ("%d:%02d"):format(h, t.minute) or tostring(h)) .. (t.hour >= 12 and " PM" or " AM")
 end
 
-local function PaintWho()
+local function StatusColor(e)
+    if e.ct == "GUILD_ANNOUNCEMENT" then return 0.61, 0.77, 1 end
+    local hex = (STATUS[e.st] or STATUS[7])[2]
+    return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+end
+
+-- days from today to a date (negative = before today)
+local function DaysTo(y, m, d)
+    local now = C_DateAndTime.GetCurrentCalendarTime()
+    return math.floor((Noon({ year = y, month = m, day = d }) - Noon(now)) / 86400 + 0.5)
+end
+
+-- the month shown, as year, month
+local function ViewMonth(v)
+    local now = C_DateAndTime.GetCurrentCalendarTime()
+    local n = now.year * 12 + now.month - 1 + (v or state.view)
+    return math.floor(n / 12), n % 12 + 1
+end
+
+local function MonthItems()
+    local out = {}
+    for v = -1, 1 do
+        local y, m = ViewMonth(v)
+        local n = 0
+        for _, e in ipairs(state.events) do if e.t.year == y and e.t.month == m then n = n + 1 end end
+        out[#out + 1] = { v, MONTHS[m] .. " " .. y, n > 0 and (n == 1 and "1 event" or n .. " events") or nil }
+    end
+    return out
+end
+
+local function PaintCell(c, sel)
+    local T = S.T()
+    local list = c.list
+    local extra = math.max(0, #list - CHIPS)
+    c.off = math.min(c.off or 0, extra)
+    local shown = math.min(#list, CHIPS)
+    local top = 17
+    local h = shown > 0 and math.floor((c:GetHeight() - top - 2) / shown) or 0
+    local picked = false
+    for i = 1, CHIPS do
+        local chip = c.chips[i]
+        local e = i <= shown and list[c.off + i] or nil
+        chip.data = e
+        if e then
+            chip:ClearAllPoints()
+            chip:SetPoint("TOPLEFT", 2, -top - (i - 1) * h)
+            chip:SetPoint("TOPRIGHT", -2, -top - (i - 1) * h)
+            chip:SetHeight(h - 1)
+            local r, g, b = StatusColor(e)
+            chip.bar:SetColorTexture(r, g, b, 1)
+            local on = e.key == state.sel and not state.formOpen
+            picked = picked or on
+            chip.sel:SetShown(on)
+            -- alone on its day: two lines of title and the time
+            local roomy = shown == 1
+            chip.text:SetWordWrap(roomy)
+            chip.text:SetHeight(roomy and 0 or h - 1)   -- 0 = as tall as the title
+            chip.text:SetText(e.title)
+            chip.time:SetText(roomy and Short12(e.t) or "")
+            chip:SetAlpha(e.over and 0.5 or 1)
+            chip:Show()
+        else
+            chip:Hide()
+        end
+    end
+    c.more:SetText(extra > 0 and ("+" .. extra) or "")
+    local formDay = state.formOpen and c.days == state.form.day
+    if sel or picked or formDay then
+        S.SetBorder(c.edges, { T.brand[1], T.brand[2], T.brand[3], 0.75 })
+    else
+        S.SetBorder(c.edges, c.days == 0 and T.soft or T.line)
+    end
+end
+
+local function PaintGrid()
+    local T = S.T()
+    local y, m = ViewMonth()
+    panel.month:Refresh()
+    local first = time({ year = y, month = m, day = 1, hour = 12 })
+    local lead = date("*t", first).wday - 1
+    local ny, nm = ViewMonth(state.view + 1)
+    local numDays = math.floor((time({ year = ny, month = nm, day = 1, hour = 12 }) - first) / 86400 + 0.5)
+    local weeks = math.ceil((lead + numDays) / 7)
+    local h = math.floor(GRID_H / weeks)
+    local byDay = {}
+    for _, e in ipairs(state.events) do
+        local k = Key(e.t.year, e.t.month, e.t.monthDay)
+        byDay[k] = byDay[k] or {}
+        table.insert(byDay[k], e)
+    end
+    for i, c in ipairs(panel.cells) do
+        if i <= weeks * 7 then
+            local dt = date("*t", first + (i - 1 - lead) * 86400)
+            local k = Key(dt.year, dt.month, dt.day)
+            if c.k ~= k then c.k, c.off = k, 0 end
+            c.y, c.m, c.d = dt.year, dt.month, dt.day
+            c.days = DaysTo(dt.year, dt.month, dt.day)
+            c.list = byDay[k] or {}
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", panel.grid, "TOPLEFT", ((i - 1) % 7) * CELL_W, -math.floor((i - 1) / 7) * h)
+            c:SetSize(CELL_W - 2, h - 2)
+            local inside = dt.month == m
+            c.num:SetText(c.days == 0 and (dt.day .. " |cffd6c49eToday|r") or inside and dt.day or (MON[dt.month] .. " " .. dt.day))
+            local col = (c.days >= 0 and inside) and T.text or T.dim
+            c.num:SetTextColor(col[1], col[2], col[3])
+            c.bg:SetAlpha(inside and 1 or 0.35)
+            PaintCell(c)
+            c:Show()
+        else
+            c:Hide()
+        end
+    end
+    panel.empty:SetText(state.locked and "The calendar can't be read right now.\nIt comes back after combat." or "")
+    panel.emptyBox:SetShown(state.locked)
+end
+
+local function NameColor(p)
+    local c = p.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
+    if c then return c.r, c.g, c.b end
+    return 0.88, 0.88, 0.88
+end
+
+-- who is coming, from y down: totals, classes, a column per role, then one line per other group
+local function PaintWho(y, bottom)
     local d = panel.detail
     local list = state.invites
+    d.whoHead:ClearAllPoints()
+    d.whoHead:SetPoint("TOPLEFT", 12, y)
+    for _, l in ipairs(d.lines) do l:Hide() end
+    for _, s in ipairs(d.mk.classes) do s:Hide() end
+    d.who:SetShown(list ~= nil)
     if not list then
-        d.whoHead:SetText("Who is coming")
-        d.whoNote:SetText(state.opened and "Loading..." or "")
-        for i = 1, WHO_ROWS do d.who[i]:Hide() end
+        d.whoHead:SetText("Who is coming" .. (state.opened and "  |cffd6c49eLoading...|r" or ""))
+        d.whoMore:SetText("")
         return
     end
     local n = { 0, 0, 0, 0, 0 }
-    local roles, classes, order = { T = 0, H = 0, M = 0, R = 0, F = 0, ["?"] = 0 }, {}, {}
-    local roleWho, classWho = { T = {}, H = {}, M = {}, R = {}, F = {}, ["?"] = {} }, {}
+    local discord = 0
+    local classes, order, classWho = {}, {}, {}
+    local roles = { T = {}, H = {}, M = {}, R = {}, F = {}, none = {} }
+    local rest = { {}, {}, {}, {}, {} }
     for _, p in ipairs(list) do
         n[p.b] = n[p.b] + 1
         if p.b == 1 then
-            local r = NormRole(p.role) or "?"
-            roles[r] = roles[r] + 1
-            table.insert(roleWho[r], p)
+            if p.dc then discord = discord + 1 end
+            table.insert(roles[NormRole(p.role) or "none"], p)
             if p.class then
                 if not classes[p.class] then classes[p.class] = 0; order[#order + 1] = p.class; classWho[p.class] = {} end
                 classes[p.class] = classes[p.class] + 1
                 table.insert(classWho[p.class], p)
             end
+        else
+            table.insert(rest[p.b], p)
         end
     end
     table.sort(order, function(a, b)
         if classes[a] ~= classes[b] then return classes[a] > classes[b] end
         return a < b
     end)
-    -- makeup strip: going only
-    local mk = d.mk
-    local x = 0
-    for i, r in ipairs({ "T", "H", "M", "R", "F", "?" }) do
-        local s = mk.roles[i]
-        if roles[r] > 0 then
-            if r == "?" then s.icon:Hide() else SetRoleIcon(s.icon, r) end
-            s.text:SetText((r == "?" and "|cffb3a78c? |r" or "") .. roles[r])
-            s.title = r == "?" and "No role picked" or ROLE[r][1]
-            s.who = roleWho[r]
-            s:ClearAllPoints()
-            s:SetPoint("LEFT", mk, "LEFT", x, 0)
-            s:Show()
-            x = x + 30
-        else
-            s:Hide()
+    local total = n[1] .. " going" .. (discord > 0 and (" (%d from Discord)"):format(discord) or "")
+    d.whoHead:SetText("Who is coming  |cffd6c49e" .. total .. "|r")
+    y = y - 18
+
+    -- classes of the people going
+    if #order > 0 then
+        d.mk:ClearAllPoints()
+        d.mk:SetPoint("TOPLEFT", 12, y)
+        for i, s in ipairs(d.mk.classes) do
+            local c = order[i]
+            if c then
+                SetClassIcon(s.icon, c)
+                s.text:SetText(classes[c])
+                s.title = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or (c:sub(1, 1) .. c:sub(2):lower())
+                s.who = classWho[c]
+                s:Show()
+            end
+        end
+        y = y - 22
+    end
+
+    -- the other groups sit at the bottom, one line each, only when there is someone in them
+    local groups = { { "Flex", roles.F, "F" }, { "No role picked", roles.none }, { "Tentative", rest[2] }, { "Standby", rest[3] },
+        { "Not coming", rest[4] }, { "No answer", rest[5] } }
+    local used = {}
+    for _, g in ipairs(groups) do if #g[2] > 0 then used[#used + 1] = g end end
+    for i = #used, 1, -1 do
+        local l, g = d.lines[i], used[i]
+        l:ClearAllPoints()
+        l:SetPoint("BOTTOMLEFT", d.body, "BOTTOMLEFT", 12, bottom + (#used - i) * 18)
+        l:SetPoint("RIGHT", d.body, "RIGHT", -12, 0)
+        l.title, l.who = g[1], g[2]
+        SetRoleIcon(l.icon, g[3])
+        l.text:SetPoint("LEFT", g[3] and 18 or 0, 0)
+        local names = {}
+        for k, p in ipairs(g[2]) do
+            local r, gr, b = NameColor(p)
+            names[k] = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(gr * 255 + 0.5), math.floor(b * 255 + 0.5), Who(p.name))
+        end
+        l.text:SetText(("%s |cffd6c49e%d|r   %s"):format(g[1], #g[2], table.concat(names, ", ")))
+        l:Show()
+    end
+
+    -- role columns fill what is left
+    local height = d:GetHeight()
+    if not height or height < 100 then height = DETAIL_H end
+    local space = height + y - bottom - #used * 18 - 8
+    d.who:ClearAllPoints()
+    d.who:SetPoint("TOPLEFT", 10, y)
+    d.who:SetPoint("RIGHT", d.body, "RIGHT", -10, 0)
+    d.who:SetHeight(math.max(40, space))
+    local rows = math.max(1, math.floor((space - 24) / ROW_H))
+    local most = 0
+    for _, c in ipairs(d.cols) do most = math.max(most, #roles[c.role]) end
+    local cut = most > rows
+    if cut then rows = math.max(1, rows - 1) end   -- room for the scroll note
+    state.whoMax = math.max(0, most - rows)
+    state.whoOff = math.min(state.whoOff, state.whoMax)
+    for _, c in ipairs(d.cols) do
+        local people = roles[c.role]
+        c.head:SetText(("%s |cffd6c49e%d|r"):format(c.title, #people))
+        for i = 1, math.max(rows, #c.rows) do
+            local p = i <= rows and people[state.whoOff + i] or nil
+            local r = c.rows[i]
+            if p and not r then r = c:NewRow(i) end
+            if r then
+                r.data = p
+                if p then
+                    SetClassIcon(r.cls, p.class)
+                    r.name:SetText(Who(p.name))
+                    r.name:SetTextColor(NameColor(p))
+                end
+                r:SetShown(p ~= nil)
+            end
         end
     end
-    x = x + 6
-    for i = 1, #mk.classes do
-        local s = mk.classes[i]
-        local c = order[i]
-        if c then
-            SetClassIcon(s.icon, c)
-            s.text:SetText(classes[c])
-            s.title = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or (c:sub(1, 1) .. c:sub(2):lower())
-            s.who = classWho[c]
-            s:ClearAllPoints()
-            s:SetPoint("LEFT", mk, "LEFT", x, 0)
-            s:Show()
-            x = x + 28
-        else
-            s:Hide()
-        end
-    end
-    local parts = {}
-    for b = 1, 4 do if n[b] > 0 then parts[#parts + 1] = n[b] .. " " .. BUCKETS[b] end end
-    if n[5] > 0 then parts[#parts + 1] = n[5] .. " no answer" end
-    d.whoHead:SetText("Who is coming  |cffd6c49e" .. table.concat(parts, "  -  ") .. "|r")
-    d.whoNote:SetText(#list == 0 and "Nobody yet." or "")
-    local maxOff = math.max(0, #list - WHO_ROWS)
-    if state.whoOff > maxOff then state.whoOff = maxOff end
-    for i = 1, WHO_ROWS do
-        local r = d.who[i]
-        local p = list[state.whoOff + i]
-        if p then
-            r:Show()
-            SetClassIcon(r.cls, p.class)
-            SetRoleIcon(r.role, p.role)
-            local c = p.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
-            r.name:SetText(Who(p.name) .. (p.lvl and p.lvl > 0 and ("  |cffb3a78c" .. p.lvl .. "|r") or ""))
-            if c then r.name:SetTextColor(c.r, c.g, c.b) else r.name:SetTextColor(0.88, 0.88, 0.88) end
-            r.st:SetText(StatusText(p.st))
-        else
-            r:Hide()
-        end
-    end
-    d.whoMore:SetText(#list > WHO_ROWS and ("%d people - scroll for more"):format(#list) or "")
+    d.whoMore:SetText(cut and "Scroll for more" or "")
 end
 
 local function PaintDetail(e)
@@ -768,24 +925,34 @@ local function PaintDetail(e)
     d.body:SetShown(e and true or false)
     d.none:SetShown(not e)
     if not e then
-        d.none:SetText(GH.Prep.IAmOfficer() and "Pick an event, or add one on the left." or "Pick an event to see who is coming.")
-        Buttons(nil)
+        d.none:SetText(state.locked and "" or GH.Prep.IAmOfficer() and "Nothing coming up.\nClick a day, or New event, to plan a raid."
+            or "Nothing coming up.\nRaids show here when an officer adds one.")
         return
     end
+    local announce = e.ct == "GUILD_ANNOUNCEMENT"
     d.title:SetText(e.title)
-    local kind = e.ct == "GUILD_ANNOUNCEMENT" and "Announcement" or (TYPES[e.type] or "Event")
-    d.when:SetText(kind .. "  -  " .. WhenText(e.t) .. "  |cffb3a78c(realm time)|r")
+    d.you:SetText(announce and "" or StatusText(e.st))
+    d.when:SetText((announce and "Announcement" or (TYPES[e.type] or "Event")) .. "  -  " .. WhenText(e.t)
+        .. "  |cffb3a78c(" .. (e.past and "started" or "realm time") .. ")|r")
     local info = state.info
     local by = info and info.creator
-    if e.ct == "GUILD_ANNOUNCEMENT" then
+    if announce then
         d.by:SetText(by and ("Posted by " .. Who(by)) or "")
     elseif e.it == SIGNUP then
         d.by:SetText("Sign-up event" .. (by and (" by " .. Who(by)) or ""))
     else
         d.by:SetText("Invite" .. ((e.by and e.by ~= "") and (" from " .. Who(e.by)) or (by and (" from " .. Who(by)) or "")))
     end
+    local y = -70
     local desc = info and info.description or ""
-    d.desc:SetText(desc ~= "" and desc or (info and "|cffb3a78cNo description.|r" or ""))
+    d.desc:SetText(desc)
+    d.desc:SetShown(desc ~= "")
+    if desc ~= "" then
+        local tall = announce and 200 or d.desc:GetStringWidth() > 360 and 28 or 14
+        d.desc:SetHeight(tall)
+        if d.desc.SetMaxLines then d.desc:SetMaxLines(announce and 14 or 2) end
+        y = y - tall - 6
+    end
     -- raid prep targets due that day
     local prep = UI.PrepFor(e)
     d.prep.list = prep
@@ -796,24 +963,29 @@ local function PaintDetail(e)
             names[#names + 1] = GH.Prof.ItemName(t.it) or ("Item " .. t.it)
         end
         d.prep.text:SetText(("|cffe8b54aRaid prep:|r %d due, %d done  |cffd6c49e%s|r"):format(#prep, done, table.concat(names, ", ")))
+        d.prep:ClearAllPoints()
+        d.prep:SetPoint("TOPLEFT", 12, y)
+        d.prep:SetPoint("RIGHT", d.body, "RIGHT", -12, 0)
         d.prep:Show()
+        y = y - 22
     else
         d.prep:Hide()
     end
+    if Buttons(e, y) then y = y - 34 end
     -- edit / delete (creator or moderator)
     local ok, can = pcall(C_Calendar.ContextMenuEventCanEdit, e.off, e.day, e.idx)
     local canEdit = ok and can and not e.past and true or false
     d.editBtn:SetShown(canEdit)
     d.delBtn:SetShown(canEdit)
     -- Post to Discord (officers, upcoming sign-up / invite events)
-    local canDisc = GH.Prep.IAmOfficer() and e.ct ~= "GUILD_ANNOUNCEMENT" and not e.past
+    local canDisc = GH.Prep.IAmOfficer() and not announce and not e.past
     d.discBtn:SetShown(canDisc)
     if canDisc then
         d.discBtn:ClearAllPoints()
         if canEdit then
             d.discBtn:SetPoint("LEFT", d.delBtn, "RIGHT", 4, 0)
         else
-            d.discBtn:SetPoint("TOPLEFT", d.whoBox, "BOTTOMLEFT", 0, -4)
+            d.discBtn:SetPoint("BOTTOMLEFT", d.body, "BOTTOMLEFT", 10, 10)
         end
         -- Post to Discord -> Reload to send (stays until you do) -> Update Discord
         local s = Posted(e.key) and Disc().ev[e.key]
@@ -825,41 +997,46 @@ local function PaintDetail(e)
         else d.discNote:SetText("|cff4fd66bSent|r " .. date("%a %I:%M %p", sent):gsub(" 0", " ")) end
     end
     d.discNote:SetShown(canDisc)
-    if e.ct == "GUILD_ANNOUNCEMENT" then
-        d.you:SetText("")
-    elseif e.past then
-        d.you:SetText("You: " .. StatusText(e.st) .. "  |cffb3a78c(started)|r")
+    d.whoHead:SetShown(not announce)
+    d.mk:SetShown(not announce)
+    if announce then
+        d.who:Hide()
+        d.whoHead:SetText("")
+        for _, l in ipairs(d.lines) do l:Hide() end
     else
-        d.you:SetText("You: " .. StatusText(e.st))
+        PaintWho(y, (canEdit or canDisc) and 38 or 10)
     end
-    Buttons(e)
-    local canRole = e.ct ~= "GUILD_ANNOUNCEMENT" and not e.past
-    d.roleDrop:SetShown(canRole)
-    if canRole then d.roleDrop:Refresh() end
-    d.title:SetPoint("RIGHT", d.body, "RIGHT", canRole and -100 or -12, 0)
-    d.mk:SetShown(e.ct ~= "GUILD_ANNOUNCEMENT")
-    d.whoBox:SetShown(e.ct ~= "GUILD_ANNOUNCEMENT")
-    d.whoHead:SetShown(e.ct ~= "GUILD_ANNOUNCEMENT")
-    if e.ct ~= "GUILD_ANNOUNCEMENT" then PaintWho() end
+end
+
+local function PaintForm()
+    local edit = state.edit ~= nil
+    panel.formHead:SetText(edit and "Edit event" or "New event")
+    panel.formNote:SetText(edit and "Change what you need, then Save." or "Click a day on the calendar to pick it.")
+    panel.addBtn:SetLabel(edit and "Save" or "Add event")
+    panel.kindDrop:SetShown(not edit)
+    panel.kindDrop:Refresh()
+    panel.extra:SetShown(not edit and state.form.kind ~= "a")
+    panel.dayDrop:Refresh()
+    panel.roleNew:Refresh()
+    panel.discNew:Refresh()
 end
 
 function Paint()
     if not panel or not panel:IsShown() then return end
     local e = Selected()
-    if not e and state.events[1] then
-        e = state.events[1]
-        state.sel = e.key
-    elseif not e then
-        state.sel = nil
+    if not e then
+        -- the next one coming up
+        for _, x in ipairs(state.events) do
+            if not x.over then e = x; break end
+        end
+        state.sel = e and e.key or nil
     end
     if e and state.tried ~= e.key then OpenSel() end
-    PaintList()
-    PaintDetail(e)
-    local officer = GH.Prep.IAmOfficer()
-    panel.addBox:SetShown(officer or state.edit ~= nil)
-    panel.notOfficer:SetShown(not officer and not state.edit)
-    panel.roleNew:Refresh()
-    panel.discNew:Refresh()
+    PaintGrid()
+    panel.newBtn:SetShown(GH.Prep.IAmOfficer() and not state.formOpen)
+    panel.detail:SetShown(not state.formOpen)
+    panel.formBox:SetShown(state.formOpen)
+    if state.formOpen then PaintForm() else PaintDetail(e) end
 end
 UI.Paint = Paint
 
@@ -881,6 +1058,9 @@ end
 -- open the tab on one event (reminder pop-up)
 function UI.Select(key)
     state.sel = key
+    if state.formOpen then ExitEdit() end
+    local e = Selected()
+    if e and e.off >= -1 and e.off <= 1 then state.view = e.off end
     if GH.Window and GH.Window.Open then GH.Window.Open(nil, "cal") end
     Paint()
 end
@@ -898,29 +1078,29 @@ local function FillForm(e)
     for _, dd in ipairs(panel.formDrops) do dd:Refresh() end
 end
 
-local function EnterEdit(e)
-    state.edit = e.key
-    FillForm(e)
-    panel.formHead:SetText("Edit event")
-    panel.kindDrop:Hide()
-    panel.extra:Hide()
-    panel.titleBox:SetWidth(296)
-    panel.addBtn:SetLabel("Save")
-    panel.cancelBtn:Show()
-    Msg("Change what you need, then Save.")
+-- open the form empty, on a day (days from today)
+local function OpenNew(day)
+    state.edit, state.formOpen = nil, true
+    state.form.day = day or 0
+    for _, dd in ipairs(panel.formDrops) do dd:Refresh() end
+    Msg("")
     Paint()
 end
 
+local function EnterEdit(e)
+    state.edit, state.formOpen = e.key, true
+    FillForm(e)
+    Msg("")
+    Paint()
+end
+
+-- close the form (new or edit)
 function ExitEdit()
-    state.edit = nil
-    panel.formHead:SetText("New event")
-    panel.kindDrop:Show()
-    panel.extra:SetShown(state.form.kind ~= "a")
-    panel.titleBox:SetWidth(190)
+    state.edit, state.formOpen = nil, false
     panel.titleBox:SetText("")
     panel.descBox:SetText("")
-    panel.addBtn:SetLabel("Add")
-    panel.cancelBtn:Hide()
+    panel.titleBox:ClearFocus()
+    panel.descBox:ClearFocus()
     Paint()
 end
 
@@ -1116,25 +1296,6 @@ end)
 --------------------------------------------------------------------------------
 -- Build (called by the main window once)
 --------------------------------------------------------------------------------
-local function ListRow(parent, h)
-    local T = S.T()
-    local row = CreateFrame("Button", nil, parent)
-    row:SetHeight(h)
-    row.hl = S.Tex(row, "BACKGROUND", T.cardHover)
-    row.hl:SetAllPoints()
-    row.hl:Hide()
-    row.sel = S.Selection(row)
-    row.sel:SetAllPoints()
-    row.sel:Hide()
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(22, 22)
-    row.icon:SetPoint("LEFT", 6, 0)
-    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    row:SetScript("OnEnter", function(r) r.hl:Show() end)
-    row:SetScript("OnLeave", function(r) r.hl:Hide() end)
-    return row
-end
-
 local function Tip(w, title, text)
     w:HookScript("OnEnter", function(s)
         GameTooltip:SetOwner(s, "ANCHOR_TOP")
@@ -1143,6 +1304,222 @@ local function Tip(w, title, text)
         GameTooltip:Show()
     end)
     w:HookScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- hover on a class icon or a group line: everyone in it
+local function PeopleTip(f)
+    if not f.who then return end
+    GameTooltip:SetOwner(f, "ANCHOR_TOP")
+    GameTooltip:SetText(("%s  |cffd6c49e%d|r"):format(f.title or "", #f.who), 1, 0.82, 0)
+    for _, p in ipairs(f.who) do
+        local r, g, b = NameColor(p)
+        GameTooltip:AddDoubleLine(Who(p.name), p.role and ROLE[p.role] and ROLE[p.role][1] or "", r, g, b, 0.84, 0.77, 0.62)
+    end
+    GameTooltip:Show()
+end
+local function HideTip() GameTooltip:Hide() end
+
+-- a day was clicked: with the form open it sets the form's day, else officers start a new event
+local function ClickDay(c)
+    if c.days < 0 then return end
+    if state.formOpen then
+        state.form.day = c.days
+        Paint()
+    elseif GH.Prep.IAmOfficer() then
+        OpenNew(c.days)
+    end
+end
+
+local function BuildCell(parent)
+    local T = S.T()
+    local c = CreateFrame("Button", nil, parent)
+    c.bg = S.Tex(c, "BACKGROUND", T.card)
+    c.bg:SetAllPoints()
+    c.hl = S.Tex(c, "BACKGROUND", T.cardHover, 1)
+    c.hl:SetAllPoints()
+    c.hl:Hide()
+    c.edges = S.Border(c, T.line)
+    c.num = S.Text(c, 10, T.text)
+    c.num:SetPoint("TOPLEFT", 4, -3)
+    c.num:SetWordWrap(false)
+    c.more = S.Text(c, 10, T.soft, "RIGHT")
+    c.more:SetPoint("TOPRIGHT", -3, -3)
+    c.list, c.off, c.chips = {}, 0, {}
+    c:SetScript("OnClick", ClickDay)
+    c:SetScript("OnEnter", function(s)
+        s.hl:Show()
+        if s.days < 0 or not (state.formOpen or GH.Prep.IAmOfficer()) then return end
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText(DayLabel(s.y, s.m, s.d), 1, 1, 1)
+        GameTooltip:AddLine(state.formOpen and "Click to use this day." or "Click to add an event on this day.", 0.84, 0.77, 0.62)
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
+    c:EnableMouseWheel(true)
+    c:SetScript("OnMouseWheel", function(s, delta)
+        s.off = math.max(0, math.min(math.max(0, #s.list - CHIPS), s.off - delta))
+        PaintCell(s)
+    end)
+    for i = 1, CHIPS do
+        local b = CreateFrame("Button", nil, c)
+        b.hl = S.Tex(b, "BACKGROUND", { 1, 1, 1, 0.07 })
+        b.hl:SetAllPoints()
+        b.hl:Hide()
+        b.sel = S.Tex(b, "BACKGROUND", T.selected, 1)
+        b.sel:SetAllPoints()
+        b.bar = S.Tex(b, "ARTWORK", T.soft)
+        b.bar:SetWidth(2)
+        b.bar:SetPoint("TOPLEFT", 1, -1)
+        b.bar:SetPoint("BOTTOMLEFT", 1, 1)
+        b.text = S.Text(b, 10, T.text)
+        b.text:SetPoint("TOPLEFT", 6, 0)
+        b.text:SetPoint("RIGHT", -1, 0)
+        b.text:SetJustifyV("TOP")
+        if b.text.SetMaxLines then b.text:SetMaxLines(2) end
+        b.time = S.Text(b, 10, SOFT)
+        b.time:SetPoint("TOPLEFT", b.text, "BOTTOMLEFT", 0, -1)
+        b:SetScript("OnClick", function(s)
+            if not s.data then return end
+            if state.formOpen then ClickDay(c); return end
+            if state.sel ~= s.data.key then
+                state.sel = s.data.key
+                Msg("")
+                OpenSel()
+            end
+            Paint()
+        end)
+        b:SetScript("OnEnter", function(s)
+            s.hl:Show()
+            local e = s.data
+            if not e then return end
+            GameTooltip:SetOwner(s, "ANCHOR_TOP")
+            GameTooltip:SetText(e.title, 1, 1, 1)
+            GameTooltip:AddLine(WhenText(e.t), 0.84, 0.77, 0.62)
+            if e.ct ~= "GUILD_ANNOUNCEMENT" then GameTooltip:AddLine(StatusText(e.st)) end
+            if #c.list > CHIPS then GameTooltip:AddLine("Mouse wheel: more events this day.", 0.84, 0.77, 0.62) end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
+        b:Hide()
+        c.chips[i] = b
+    end
+    return c
+end
+
+local function BuildForm()
+    local T = S.T()
+    local f = state.form
+    local box = S.Panel(panel, T.field)
+    box:SetPoint("TOPLEFT", 398, -10)
+    box:SetPoint("BOTTOMRIGHT", -10, 10)
+    box:Hide()
+    panel.formBox = box
+    panel.formHead = Label(box, "New event")
+    panel.formHead:SetPoint("TOPLEFT", 18, -16)
+    panel.formNote = S.Text(box, 11, SOFT)
+    panel.formNote:SetPoint("TOPLEFT", 12, -36)
+    local X = 92
+    local function Row(text, y, parent)
+        local l = S.Text(parent or box, 12, SOFT)
+        l:SetPoint("TOPLEFT", 12, y - 5)
+        l:SetText(text)
+    end
+
+    Row("Title", -66)
+    local title = S.EditBox(box, 282, 24)
+    title:SetPoint("TOPLEFT", X, -66)
+    title:SetMaxLetters(31)
+    title.hint:SetText("Like Barrows Deep")
+    title:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
+    title:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+    panel.titleBox = title
+
+    Row("What", -100)
+    local typ = S.Dropdown(box, 100, 24, function()
+        local items = {}
+        for i = 0, 4 do items[#items + 1] = { i, TYPES[i] } end
+        return items
+    end, function() return f.type end, function(v) f.type = v end)
+    typ:SetPoint("TOPLEFT", X, -100)
+    local kind = S.Dropdown(box, 130, 24, function()
+        return { { "s", "Sign-up event" }, { "a", "Announcement" } }
+    end, function() return f.kind end, function(v) f.kind = v; Paint() end)
+    kind:SetPoint("LEFT", typ, "RIGHT", 6, 0)
+    panel.kindDrop = kind
+    Tip(kind, "Sign-up event or announcement", "Sign-up: guildmates sign up or say tentative. Announcement: a note on the calendar, no answers.")
+
+    Row("Day", -134)
+    local day = S.Dropdown(box, 130, 24, DayItems, function() return f.day end, function(v)
+        f.day = v
+        -- show the month it is in
+        local now = C_DateAndTime.GetCurrentCalendarTime()
+        local y, m = DayAfter(now, v)
+        state.view = math.max(-1, math.min(1, (y - now.year) * 12 + m - now.month))
+        Paint()
+    end)
+    day:SetPoint("TOPLEFT", X, -134)
+    panel.dayDrop = day
+
+    Row("Start", -168)
+    local hour = S.Dropdown(box, 50, 24, function()
+        local items = {}
+        for i = 1, 12 do items[#items + 1] = { i, tostring(i) } end
+        return items
+    end, function() return f.hour end, function(v) f.hour = v end)
+    hour:SetPoint("TOPLEFT", X, -168)
+    local min = S.Dropdown(box, 54, 24, function()
+        return { { 0, ":00" }, { 15, ":15" }, { 30, ":30" }, { 45, ":45" } }
+    end, function() return f.min end, function(v) f.min = v end)
+    min:SetPoint("LEFT", hour, "RIGHT", 4, 0)
+    local ampm = S.Dropdown(box, 54, 24, function()
+        return { { "AM", "AM" }, { "PM", "PM" } }
+    end, function() return f.ampm end, function(v) f.ampm = v end)
+    ampm:SetPoint("LEFT", min, "RIGHT", 4, 0)
+    local rt = S.Text(box, 11, T.dim)
+    rt:SetPoint("LEFT", ampm, "RIGHT", 10, 0)
+    rt:SetText("realm time")
+    panel.formDrops = { typ, day, hour, min, ampm }
+
+    Row("Description", -202)
+    local desc = S.EditBox(box, 282, 24)
+    desc:SetPoint("TOPLEFT", X, -202)
+    desc:SetMaxLetters(255)
+    desc.hint:SetText("Optional")
+    desc:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
+    desc:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+    panel.descBox = desc
+
+    -- your role and Discord, both remembered for the next event
+    local extra = CreateFrame("Frame", nil, box)
+    extra:SetPoint("TOPLEFT", 0, -236)
+    extra:SetSize(380, 24)
+    panel.extra = extra
+    Row("Your role", 0, extra)
+    local role = S.Dropdown(extra, 100, 24, function()
+        return ROLE_ITEMS
+    end, LastRole, function(v)
+        GH.db.calLastRole = GH.db.calLastRole or {}
+        GH.db.calLastRole[GH.Me()] = v
+    end)
+    role.placeholder = "Pick role"
+    role:Refresh()
+    role:SetPoint("TOPLEFT", X, 0)
+    panel.roleNew = role
+    Tip(role, "Your role", "Set on the event when you add it, and remembered for the next one.")
+    local disc = S.Check(extra, "Post to Discord", WantDisc, function(v) GH.db.settings.calDisc = v end)
+    disc:SetPoint("LEFT", role, "RIGHT", 16, 0)
+    panel.discNew = disc
+    Tip(disc, "Post to Discord", "Marks the new event for Discord by itself. It goes out at your next /reload or logout, with the Discord poster from the Guild Hall GitHub running on this PC.")
+
+    local add = S.Primary(S.Button(box, 110, 26, "Add event"))
+    add:SetPoint("TOPLEFT", X, -278)
+    add:SetScript("OnClick", Create)
+    panel.addBtn = add
+    Tip(add, "Guild calendar", "Everyone in the guild sees it in the game's calendar too, with or without this addon.")
+    local cancel = S.Button(box, 80, 26, "Cancel")
+    cancel:SetPoint("LEFT", add, "RIGHT", 6, 0)
+    cancel:SetScript("OnClick", function() ExitEdit(); Msg("") end)
+    panel.cancelBtn = cancel
 end
 
 function UI.Build(frame)
@@ -1160,192 +1537,85 @@ function UI.Build(frame)
         -- open the picked event again (the Discord refresh may have opened another one)
         state.tried = nil
         Rescan()
+        -- a raid that is over by now: go back to the next one
+        local e = Selected()
+        if e and e.over and not state.formOpen then state.sel = nil end
+        Msg("")
         Paint()
     end)
 
-    -- events list
-    local head = Label(panel, "Guild events")
-    head:SetPoint("TOPLEFT", 12, -12)
-    panel.more = S.Text(panel, 10, T.dim, "RIGHT")
-    panel.more:SetPoint("TOPRIGHT", panel, "TOPLEFT", 310, -13)
-    local box = S.Panel(panel, T.field)
-    box:SetPoint("TOPLEFT", 10, -30)
-    box:SetSize(300, LIST_ROWS * LIST_H + 4)
-    box:EnableMouseWheel(true)
-    box:SetScript("OnMouseWheel", function(_, delta)
-        state.offset = math.max(0, state.offset - delta * 2)
-        Paint()
-    end)
-    panel.rows = {}
-    for i = 1, LIST_ROWS do
-        local row = ListRow(box, LIST_H)
-        row:SetPoint("TOPLEFT", 2, -2 - (i - 1) * LIST_H)
-        row:SetPoint("TOPRIGHT", -2, -2 - (i - 1) * LIST_H)
-        row.right = S.Text(row, 10, T.text, "RIGHT")
-        row.right:SetPoint("TOPRIGHT", -6, -4)
-        row.text = S.Text(row, 12, T.text)
-        row.text:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 3)
-        row.text:SetPoint("RIGHT", row, "RIGHT", -80, 0)
-        row.text:SetWordWrap(false)
-        row.when = S.Text(row, 10, SOFT)
-        row.when:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, -3)
-        row.when:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-        row.when:SetWordWrap(false)
-        row:SetScript("OnClick", function(r)
-            if not r.data then return end
-            if state.sel ~= r.data.key then
-                state.sel = r.data.key
-                Msg("")
-                OpenSel()
-            end
-            Paint()
-        end)
-        panel.rows[i] = row
+    -- month grid
+    panel.month = S.Dropdown(panel, 140, 22, MonthItems, function() return state.view end, function(v) state.view = v; Paint() end)
+    panel.month:SetPoint("TOPLEFT", 10, -8)
+    local legend = S.Text(panel, 10, SOFT, "RIGHT")
+    legend:SetPoint("RIGHT", panel, "TOPLEFT", 386, -19)
+    legend:SetText("|cff4fd66bGreen|r you're in   |cffffd100Yellow|r maybe   Tan not signed up")
+    local grid = CreateFrame("Frame", nil, panel)
+    grid:SetPoint("TOPLEFT", 10, -54)
+    grid:SetSize(CELL_W * 7, GRID_H)
+    panel.grid = grid
+    for i = 1, 7 do
+        local w = S.Text(panel, 10, T.dim, "CENTER")
+        w:SetPoint("BOTTOMLEFT", grid, "TOPLEFT", (i - 1) * CELL_W, 3)
+        w:SetWidth(CELL_W - 2)
+        w:SetText(WD[i])
     end
-    panel.empty = S.Text(box, 11, SOFT, "CENTER")
+    panel.cells = {}
+    for i = 1, 42 do panel.cells[i] = BuildCell(grid) end
+    local eb = S.Panel(panel, T.bg, T.border)
+    eb:SetPoint("CENTER", grid, "CENTER")
+    eb:SetSize(300, 50)
+    eb:SetFrameLevel(grid:GetFrameLevel() + 20)
+    eb:Hide()
+    panel.emptyBox = eb
+    panel.empty = S.Text(eb, 11, T.text, "CENTER")
     panel.empty:SetPoint("CENTER")
-    panel.empty:SetWidth(260)
+    panel.empty:SetWidth(280)
 
-    -- new event (officers)
-    local add = CreateFrame("Frame", nil, panel)
-    add:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -10)
-    add:SetSize(300, 154)
-    panel.addBox = add
-    local al = Label(add, "New event")
-    al:SetPoint("TOPLEFT", 2, 0)
-    panel.formHead = al
-    local cancel = S.Button(add, 60, 16, "Cancel")
-    cancel:SetPoint("TOPRIGHT", add, "TOPRIGHT", 0, 2)
-    cancel:SetScript("OnClick", function() ExitEdit(); Msg("") end)
-    cancel:Hide()
-    panel.cancelBtn = cancel
-    local f = state.form
-
-    local title = S.EditBox(add, 190, 22)
-    title:SetPoint("TOPLEFT", 0, -16)
-    title:SetMaxLetters(31)
-    title.hint:SetText("Title")
-    title:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
-    title:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
-    panel.titleBox = title
-    local kind = S.Dropdown(add, 106, 22, function()
-        return { { "s", "Sign-up event" }, { "a", "Announcement" } }
-    end, function() return f.kind end, function(v) f.kind = v; panel.extra:SetShown(v ~= "a" and not state.edit) end)
-    kind:SetPoint("LEFT", title, "RIGHT", 4, 0)
-    panel.kindDrop = kind
-    Tip(kind, "Sign-up event or announcement", "Sign-up: guildmates sign up or say tentative. Announcement: a note on the calendar, no answers.")
-
-    local typ = S.Dropdown(add, 74, 20, function()
-        local items = {}
-        for i = 0, 4 do items[#items + 1] = { i, TYPES[i] } end
-        return items
-    end, function() return f.type end, function(v) f.type = v end)
-    typ:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-    local day = S.Dropdown(add, 86, 20, DayItems, function() return f.day end, function(v) f.day = v end)
-    day:SetPoint("LEFT", typ, "RIGHT", 2, 0)
-    panel.dayDrop = day
-    local hour = S.Dropdown(add, 40, 20, function()
-        local items = {}
-        for i = 1, 12 do items[#items + 1] = { i, tostring(i) } end
-        return items
-    end, function() return f.hour end, function(v) f.hour = v end)
-    hour:SetPoint("LEFT", day, "RIGHT", 2, 0)
-    local min = S.Dropdown(add, 44, 20, function()
-        return { { 0, ":00" }, { 15, ":15" }, { 30, ":30" }, { 45, ":45" } }
-    end, function() return f.min end, function(v) f.min = v end)
-    min:SetPoint("LEFT", hour, "RIGHT", 2, 0)
-    local ampm = S.Dropdown(add, 48, 20, function()
-        return { { "AM", "AM" }, { "PM", "PM" } }
-    end, function() return f.ampm end, function(v) f.ampm = v end)
-    ampm:SetPoint("LEFT", min, "RIGHT", 2, 0)
-    Tip(hour, "Start time", "Realm time, the same time the game's calendar shows.")
-    panel.formDrops = { typ, day, hour, min, ampm }
-
-    local desc = S.EditBox(add, 240, 22)
-    desc:SetPoint("TOPLEFT", typ, "BOTTOMLEFT", 0, -8)
-    desc:SetMaxLetters(255)
-    desc.hint:SetText("Description (optional)")
-    desc:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
-    desc:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
-    panel.descBox = desc
-    local addBtn = S.Button(add, 56, 22, "Add")
-    addBtn:SetPoint("LEFT", desc, "RIGHT", 4, 0)
-    addBtn:SetScript("OnClick", Create)
-    panel.addBtn = addBtn
-    Tip(addBtn, "Add to the guild calendar", "Everyone in the guild sees it in the game's calendar too, with or without this addon.")
-
-    -- your role and Discord, both remembered for the next event
-    local extra = CreateFrame("Frame", nil, add)
-    extra:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -8)
-    extra:SetSize(300, 20)
-    panel.extra = extra
-    local rl = S.Text(extra, 11, SOFT)
-    rl:SetPoint("LEFT", 2, 0)
-    rl:SetText("Your role")
-    local role = S.Dropdown(extra, 90, 20, function()
-        return ROLE_ITEMS
-    end, LastRole, function(v)
-        GH.db.calLastRole = GH.db.calLastRole or {}
-        GH.db.calLastRole[GH.Me()] = v
-    end)
-    role.placeholder = "Pick role"
-    role:Refresh()
-    role:SetPoint("LEFT", rl, "RIGHT", 8, 0)
-    panel.roleNew = role
-    Tip(role, "Your role", "Set on the event when you add it, and remembered for the next one.")
-    local disc = S.Check(extra, "Post to Discord", WantDisc, function(v) GH.db.settings.calDisc = v end)
-    disc:SetPoint("LEFT", role, "RIGHT", 14, 0)
-    panel.discNew = disc
-    disc:HookScript("OnEnter", function(s)
-        GameTooltip:SetOwner(s, "ANCHOR_TOP")
-        GameTooltip:SetText("Post to Discord", 1, 1, 1)
-        GameTooltip:AddLine("Marks the new event for Discord by itself. It goes out at your next /reload or logout, with the Discord poster from the Guild Hall GitHub running on this PC.", 0.84, 0.77, 0.62, true)
-        GameTooltip:Show()
-    end)
-    disc:HookScript("OnLeave", function() GameTooltip:Hide() end)
-
+    -- New event (officers) and the message line
+    local new = S.Button(panel, 100, 26, "New event")
+    new:SetPoint("BOTTOMLEFT", 10, 10)
+    new:SetScript("OnClick", function() OpenNew(0) end)
+    panel.newBtn = new
+    Tip(new, "Plan a raid or another event", "You can also click a day on the calendar.")
     panel.msg = S.Text(panel, 11, SOFT)
-    panel.msg:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -146)
-    panel.msg:SetWidth(296)
-    panel.msg:SetWordWrap(false)
+    panel.msg:SetPoint("LEFT", new, "RIGHT", 10, 0)
+    panel.msg:SetWidth(266)
+    if panel.msg.SetMaxLines then panel.msg:SetMaxLines(2) end
 
-    panel.notOfficer = S.Text(panel, 11, SOFT)
-    panel.notOfficer:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -12)
-    panel.notOfficer:SetWidth(296)
-    panel.notOfficer:SetText("Officers add events. Pick one to sign up and see who is coming. They are the same events as the game's calendar.")
+    BuildForm()
 
-    -- detail
+    -- the picked event
     local d = S.Panel(panel, T.field)
-    d:SetPoint("TOPLEFT", 320, -12)
+    d:SetPoint("TOPLEFT", 398, -10)
     d:SetPoint("BOTTOMRIGHT", -10, 10)
     S.Watermark(d)
     panel.detail = d
-    d.none = S.Text(d, 11, SOFT, "CENTER")
+    d.none = S.Text(d, 12, SOFT, "CENTER")
     d.none:SetPoint("CENTER")
-    d.none:SetWidth(300)
+    d.none:SetWidth(280)
     local body = CreateFrame("Frame", nil, d)
     body:SetAllPoints()
     d.body = body
 
+    d.you = S.Text(body, 12, T.text, "RIGHT")
+    d.you:SetPoint("TOPRIGHT", -12, -14)
     d.title = S.Text(body, 16, T.accent)
     d.title:SetPoint("TOPLEFT", 12, -12)
-    d.title:SetPoint("RIGHT", body, "RIGHT", -12, 0)
+    d.title:SetPoint("RIGHT", d.you, "LEFT", -10, 0)
     d.title:SetWordWrap(false)
     d.when = S.Text(body, 11, T.text)
-    d.when:SetPoint("TOPLEFT", d.title, "BOTTOMLEFT", 0, -6)
+    d.when:SetPoint("TOPLEFT", 12, -34)
     d.by = S.Text(body, 11, SOFT)
-    d.by:SetPoint("TOPLEFT", d.when, "BOTTOMLEFT", 0, -4)
+    d.by:SetPoint("TOPLEFT", 12, -50)
     d.desc = S.Text(body, 11, T.text)
-    d.desc:SetPoint("TOPLEFT", d.by, "BOTTOMLEFT", 0, -8)
+    d.desc:SetPoint("TOPLEFT", 12, -70)
     d.desc:SetPoint("RIGHT", body, "RIGHT", -12, 0)
     d.desc:SetHeight(28)
     d.desc:SetJustifyV("TOP")
     d.desc:SetWordWrap(true)
-    if d.desc.SetMaxLines then d.desc:SetMaxLines(2) end
     -- raid prep due that day (click: Raid Prep tab)
     local prep = CreateFrame("Button", nil, body)
-    prep:SetPoint("TOPLEFT", d.desc, "BOTTOMLEFT", 0, -4)
-    prep:SetPoint("RIGHT", body, "RIGHT", -12, 0)
     prep:SetHeight(16)
     prep.text = S.Text(prep, 11, T.text)
     prep.text:SetAllPoints()
@@ -1358,29 +1628,20 @@ function UI.Build(frame)
             local left = GH.Prof.ItemName(t.it) or ("Item " .. t.it)
             GameTooltip:AddDoubleLine(left, ("%d / %d handed in"):format(t._deliv or 0, t.n), 0.84, 0.77, 0.62, 1, 1, 1)
         end
-        GameTooltip:AddLine("Click to open Raid Prep.", 0.84, 0.77, 0.62)
+        GameTooltip:AddLine("Click to open Raid prep.", 0.84, 0.77, 0.62)
         GameTooltip:Show()
     end)
-    prep:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    prep:SetScript("OnLeave", HideTip)
     prep:Hide()
     d.prep = prep
 
-    d.actY = -128
-    d.you = S.Text(body, 12, T.text)
-    d.you:SetPoint("TOPLEFT", 12, d.actY - 4)
-    d.acts = {}
-    for i = 1, 3 do
-        local b = S.Button(body, 76, 22, "")
-        b:Hide()
-        d.acts[i] = b
-    end
-
-    -- your role for this event (top right)
-    d.roleDrop = S.Dropdown(body, 84, 22, function()
+    -- your answer: role, then the gold button, then the plain ones
+    d.roleDrop = S.Dropdown(body, 92, 26, function()
         return ROLE_ITEMS
     end, function()
         local e = Selected()
-        return e and RoleOf(e.key, GH.Me())
+        -- not picked here yet: the role signing up will use
+        return e and (RoleOf(e.key, GH.Me()) or LastRole())
     end, function(v)
         local e = Selected()
         if not e then return end
@@ -1389,94 +1650,124 @@ function UI.Build(frame)
         Paint()
     end)
     d.roleDrop.placeholder = "Pick role"
-    d.roleDrop:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -10)
-    Tip(d.roleDrop, "Your role for this event", "Flex: you play what the raid needs (heal or DPS, for example). Guildmates who run Cys's Guild Hall see it beside your name.")
+    Tip(d.roleDrop, "Your role for this event", "Flex: you play what the raid needs (heal or DPS, for example). Guildmates who run Cys's Guild Hall see it.")
+    d.main = S.Primary(S.Button(body, 84, 26, "Sign up"))
+    d.acts = {}
+    for i = 1, 3 do d.acts[i] = S.Button(body, 80, 26, "") end
 
+    -- who is coming
     d.whoHead = Label(body, "Who is coming")
-    d.whoHead:SetPoint("TOPLEFT", 12, -162)
-    -- makeup of who is going: role counts, then class icons with counts
+    d.whoHead:SetPoint("TOPLEFT", 12, -100)
     local mk = CreateFrame("Frame", nil, body)
-    mk:SetPoint("TOPLEFT", 12, -178)
-    mk:SetPoint("RIGHT", body, "RIGHT", -10, 0)
-    mk:SetHeight(18)
-    local function Slot()
+    mk:SetSize(360, 18)
+    mk.classes = {}
+    for i = 1, 10 do
         local s = CreateFrame("Frame", nil, mk)
-        s:SetSize(28, 18)
+        s:SetSize(32, 18)
+        s:SetPoint("LEFT", (i - 1) * 34, 0)
         s.icon = s:CreateTexture(nil, "ARTWORK")
         s.icon:SetSize(15, 15)
         s.icon:SetPoint("LEFT")
         s.text = S.Text(s, 11, T.text)
-        s.text:SetPoint("LEFT", s.icon, "RIGHT", 2, 0)
-        -- hover: who is going in this role / class
+        s.text:SetPoint("LEFT", s.icon, "RIGHT", 3, 0)
         s:EnableMouse(true)
-        s:SetScript("OnEnter", function(f)
-            if not f.who then return end
-            GameTooltip:SetOwner(f, "ANCHOR_BOTTOM")
-            GameTooltip:SetText(("%s  |cffd6c49e%d going|r"):format(f.title or "", #f.who), 1, 0.82, 0)
-            for _, p in ipairs(f.who) do
-                local c = p.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
-                local role = p.role and ROLE[p.role] and ROLE[p.role][1] or ""
-                GameTooltip:AddDoubleLine(Who(p.name), role, c and c.r or 0.88, c and c.g or 0.88, c and c.b or 0.88, 0.84, 0.77, 0.62)
-            end
-            GameTooltip:Show()
-        end)
-        s:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        s:SetScript("OnEnter", PeopleTip)
+        s:SetScript("OnLeave", HideTip)
         s:Hide()
-        return s
+        mk.classes[i] = s
     end
-    mk.roles, mk.classes = {}, {}
-    for i = 1, 6 do mk.roles[i] = Slot() end
-    mk.roles[6].text:ClearAllPoints()
-    mk.roles[6].text:SetPoint("LEFT")
-    for i = 1, 10 do mk.classes[i] = Slot() end
     d.mk = mk
-    local wb = S.Panel(body, T.bg)
-    wb:SetPoint("TOPLEFT", 10, -200)
-    wb:SetPoint("RIGHT", body, "RIGHT", -10, 0)
-    wb:SetHeight(WHO_ROWS * WHO_H + 4)
-    wb:EnableMouseWheel(true)
-    wb:SetScript("OnMouseWheel", function(_, delta)
-        state.whoOff = math.max(0, state.whoOff - delta * 3)
-        PaintWho()
-    end)
-    d.whoBox = wb
-    d.who = {}
-    for i = 1, WHO_ROWS do
-        local r = CreateFrame("Frame", nil, wb)
-        r:SetHeight(WHO_H)
-        r:SetPoint("TOPLEFT", 6, -2 - (i - 1) * WHO_H)
-        r:SetPoint("TOPRIGHT", -6, -2 - (i - 1) * WHO_H)
-        r.cls = r:CreateTexture(nil, "ARTWORK")
-        r.cls:SetSize(14, 14)
-        r.cls:SetPoint("LEFT")
-        r.role = r:CreateTexture(nil, "ARTWORK")
-        r.role:SetSize(14, 14)
-        r.role:SetPoint("LEFT", 17, 0)
-        r.name = S.Text(r, 11, T.text)
-        r.name:SetPoint("LEFT", 35, 0)
-        r.st = S.Text(r, 11, T.text, "RIGHT")
-        r.st:SetPoint("RIGHT")
-        d.who[i] = r
-    end
-    d.whoNote = S.Text(wb, 11, SOFT, "CENTER")
-    d.whoNote:SetPoint("CENTER")
-    d.whoMore = S.Text(body, 10, T.dim, "RIGHT")
-    d.whoMore:SetPoint("TOPRIGHT", wb, "BOTTOMRIGHT", 0, -3)
 
-    d.editBtn = S.Button(body, 60, 18, "Edit")
-    d.editBtn:SetPoint("TOPLEFT", wb, "BOTTOMLEFT", 0, -4)
+    local who = S.Panel(body, T.bg)
+    who:EnableMouseWheel(true)
+    who:SetScript("OnMouseWheel", function(_, delta)
+        state.whoOff = math.max(0, math.min(state.whoMax or 0, state.whoOff - delta * 2))
+        Paint()
+    end)
+    d.who = who
+    d.cols = {}
+    local CW = 91
+    for i, ro in ipairs(COLUMNS) do
+        local c = CreateFrame("Frame", nil, who)
+        c:SetPoint("TOPLEFT", 2 + (i - 1) * CW, 0)
+        c:SetPoint("BOTTOM", who, "BOTTOM")
+        c:SetWidth(CW)
+        c.role, c.title, c.rows = ro[1], ro[2], {}
+        local ic = c:CreateTexture(nil, "ARTWORK")
+        ic:SetSize(14, 14)
+        ic:SetPoint("TOPLEFT", 5, -4)
+        SetRoleIcon(ic, ro[1])
+        c.head = S.Text(c, 11, T.text)
+        c.head:SetPoint("LEFT", ic, "RIGHT", 4, 0)
+        if i > 1 then
+            local l = S.Tex(c, "ARTWORK", T.line)
+            l:SetWidth(1)
+            l:SetPoint("TOPLEFT", 0, -1)
+            l:SetPoint("BOTTOMLEFT", 0, 1)
+        end
+        function c:NewRow(k)
+            local r = CreateFrame("Frame", nil, self)
+            r:SetHeight(ROW_H)
+            r:SetPoint("TOPLEFT", 5, -22 - (k - 1) * ROW_H)
+            r:SetPoint("RIGHT", self, "RIGHT", -2, 0)
+            r.cls = r:CreateTexture(nil, "ARTWORK")
+            r.cls:SetSize(14, 14)
+            r.cls:SetPoint("LEFT")
+            r.name = S.Text(r, 11, T.text)
+            r.name:SetPoint("LEFT", 18, 0)
+            r.name:SetPoint("RIGHT")
+            r.name:SetWordWrap(false)
+            r:EnableMouse(true)
+            r:SetScript("OnEnter", function(s)
+                local p = s.data
+                if not p then return end
+                GameTooltip:SetOwner(s, "ANCHOR_TOP")
+                GameTooltip:SetText(Who(p.name), NameColor(p))
+                if p.lvl and p.lvl > 0 then GameTooltip:AddLine("Level " .. p.lvl, 1, 1, 1) end
+                GameTooltip:AddLine(p.dc and "Signed up on Discord" or StatusText(p.st), 0.84, 0.77, 0.62)
+                GameTooltip:Show()
+            end)
+            r:SetScript("OnLeave", HideTip)
+            self.rows[k] = r
+            return r
+        end
+        d.cols[i] = c
+    end
+    d.whoMore = S.Text(who, 10, T.dim, "RIGHT")
+    d.whoMore:SetPoint("BOTTOMRIGHT", -6, 4)
+    -- Flex, no role, tentative...: one line each under the columns
+    d.lines = {}
+    for i = 1, 6 do
+        local l = CreateFrame("Frame", nil, body)
+        l:SetHeight(18)
+        l.icon = l:CreateTexture(nil, "ARTWORK")
+        l.icon:SetSize(14, 14)
+        l.icon:SetPoint("LEFT")
+        l.text = S.Text(l, 11, T.text)
+        l.text:SetPoint("LEFT")
+        l.text:SetPoint("RIGHT")
+        l.text:SetWordWrap(false)
+        l:EnableMouse(true)
+        l:SetScript("OnEnter", PeopleTip)
+        l:SetScript("OnLeave", HideTip)
+        l:Hide()
+        d.lines[i] = l
+    end
+
+    d.editBtn = S.Button(body, 56, 20, "Edit")
+    d.editBtn:SetPoint("BOTTOMLEFT", 10, 10)
     d.editBtn:SetScript("OnClick", function()
         local e = Selected()
         if e then EnterEdit(e) end
     end)
-    Tip(d.editBtn, "Edit this event", "Fills in the form on the left. Save sends it to the game's calendar.")
-    d.delBtn = S.Button(body, 60, 18, "Delete")
+    Tip(d.editBtn, "Edit this event", "Save sends your changes to the game's calendar.")
+    d.delBtn = S.Button(body, 56, 20, "Delete")
     d.delBtn:SetPoint("LEFT", d.editBtn, "RIGHT", 4, 0)
     d.delBtn:SetScript("OnClick", function(b)
         local e = Selected()
         if not e then return end
-        if not b.armed then
-            b.armed = true
+        if b.armed ~= e.key then
+            b.armed = e.key
             b:SetLabel("|cffff6060Sure?|r")
             C_Timer.After(3, function() b.armed = nil; b:SetLabel("Delete") end)
             return
@@ -1489,8 +1780,8 @@ function UI.Build(frame)
     d.editBtn:Hide()
     d.delBtn:Hide()
 
-    -- Post to Discord: click marks the event, click again within 5 s reloads to send it
-    d.discBtn = S.Button(body, 112, 18, "Post to Discord")
+    -- Post to Discord: click marks the event, the next click reloads to send it
+    d.discBtn = S.Button(body, 112, 20, "Post to Discord")
     d.discBtn:SetScript("OnClick", function(b)
         local e = Selected()
         if not e then return end

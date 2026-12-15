@@ -875,7 +875,7 @@ local ABOUT = {
     crafters = "Pick a crafter to see all their professions.",
     requests = "Crafts people asked for. Claim one, or follow your own.",
     gaps = "What the guild is missing, and where to learn it.",
-    cal = "Pick an event to sign up and see who is coming.",
+    cal = "Click an event to sign up and see who is coming.",
     prep = "What the raid needs. Claim a part, then hand it in.",
     bank = "What the guild bank held the last time someone looked.",
     roster = "Pick a name for their professions and alts.",
@@ -1047,6 +1047,10 @@ local function Rebuild()
         if state.query == "" and not f.cat then
             if f.prof then list = Grouped(list, f.prof .. ":") else list = ByProfession(list) end
         end
+        -- one step back: from a type to its profession, from a profession to all of them
+        if state.query == "" and (f.prof or f.cat) then
+            table.insert(list, 1, { kind = "back", name = f.cat and f.prof and GH.ProfName(f.prof) or "All professions" })
+        end
     end
     state.results = list
     local maxOff = math.max(0, #list - ROWS)
@@ -1104,7 +1108,10 @@ local function ClickRow(row)
         return
     end
     state.pin = nil
-    if d.kind == "prof" then
+    if d.kind == "back" then
+        local f = state.f.craft
+        SetFilter(f.cat and f.prof or nil)
+    elseif d.kind == "prof" then
         SetFilter(d.pid)
     elseif d.kind == "recipe" then
         state.selected, state.req, state.make, state.picked = d.id, nil, 1, true
@@ -1289,6 +1296,10 @@ function Paint()
                 row.text:SetText(d.name)
                 row.text:SetTextColor(T.brand[1], T.brand[2], T.brand[3])
                 row.right:SetText(("%d %s"):format(d.count, d.count == 1 and "crafter" or "crafters"))
+            elseif d.kind == "back" then
+                row.text:SetText("<  " .. d.name)
+                row.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+                row.right:SetText("")
             elseif d.kind == "cat" then
                 row.band:Show(); row.fold:Show()
                 row.fold:SetText(d.folded and "+" or "-")
@@ -1361,7 +1372,7 @@ function Paint()
         frame.empty:SetText("You are not in a guild.")
     elseif state.tab == "options" then
         frame.empty:SetText("")
-    elseif n > 0 then
+    elseif n > 1 or (n == 1 and list[1].kind ~= "back") then
         frame.empty:SetText("")
     elseif state.tab == "gaps" then
         local f = state.f.gaps
