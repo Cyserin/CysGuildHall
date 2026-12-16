@@ -15,6 +15,7 @@ GH.RosterPanel = UI
 
 local SOFT = { 0.84, 0.77, 0.62, 1 }
 local LIST_W, ROWS, ROW_H = 300, 13, 28      -- same list as on Crafting
+local NAME_W = 136                         -- room for a name in the list
 local CARD_TOP, CARD_H = 62, 23             -- lines of the member card
 -- small gold "GH" coin: the full seal is too detailed to read at row size
 local LOGO = "Interface\\AddOns\\CysGuildHall\\Media\\Mark"
@@ -539,8 +540,12 @@ function PaintList(list)
         if p then
             local e = p.e
             SetClassIcon(r.cls, e.class)
-            r.name:SetText(("|cff%s%s|r"):format(p.online and ClassHex(e.class) or "b3a78c", GH.Short(p.full))
-                .. (#p.alts > 0 and ("  |cffd6c49e+" .. #p.alts .. "|r") or ""))
+            r.name:SetText(("|cff%s%s|r"):format(p.online and ClassHex(e.class) or "b3a78c", GH.Short(p.full)))
+            r.alts:SetText(#p.alts > 0 and ("+" .. #p.alts) or "")
+            -- a long name gets cut short, never the number of alts behind it
+            r.name:SetWidth(0)
+            local room = NAME_W - (#p.alts > 0 and r.alts:GetStringWidth() + 7 or 0)
+            r.name:SetWidth(math.min(r.name:GetStringWidth() + 1, room))
             r.lvl:SetText(e.level or "")
             if byRank then r.last:SetText(e.rankName or "")
             elseif p.online then r.last:SetText("|cff58d873" .. (ZoneOf(p) or "Online") .. "|r")
@@ -692,7 +697,8 @@ function UI.Build(frame)
         r.lvl:SetWidth(20)
         r.name = S.Text(r, 13, T.text)
         r.name:SetPoint("LEFT", 32, 0)
-        r.name:SetPoint("RIGHT", r.lvl, "LEFT", -6, 0)
+        r.alts = S.Text(r, 12, SOFT)
+        r.alts:SetPoint("LEFT", r.name, "RIGHT", 6, 0)
         r.name:SetWordWrap(false)
         r:SetScript("OnClick", function(s)
             if s.data then state.sel = s.data.full; Paint() end

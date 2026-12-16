@@ -368,7 +368,8 @@ local function PaintSummary()
             for _ in pairs(e.t.items or {}) do n = n + 1 end
             r.icon:SetTexture(e.t.i or 134400)
             r.text:SetText(TabName(e.tab))
-            r.sub:SetText(("%d %s, |cff%s%s|r%s"):format(n, n == 1 and "item" or "items", AgeHex(e.t.rev), Ago(e.t.rev), e.t.by and (" by " .. GH.Short(e.t.by)) or ""))
+            r.sub:SetText(("%d %s, |cff%s%s|r%s"):format(n, n == 1 and "item" or "items", AgeHex(e.t.rev), Ago(e.t.rev), e.t.by and (" by " .. (GH.Short(e.t.by):match("^%S+") or "?")) or ""))
+            r.by = e.t.by
             local s, all = e.t.s, GH.Bank.Slots()
             r.bar:SetShown(s and true or false)
             r.slots:SetText(s and ("%d / %d"):format(s, all) or "")
@@ -829,6 +830,7 @@ function UI.Build(frame)
             s.hl:Show()
             GameTooltip:SetOwner(s, "ANCHOR_TOP")
             GameTooltip:SetText(state.tab == s.tab and "Click to list every tab again." or "Click to list only this tab.", 1, 1, 1)
+            if s.by then GameTooltip:AddLine("Last read by " .. GH.Short(s.by), 0.84, 0.77, 0.62) end
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
