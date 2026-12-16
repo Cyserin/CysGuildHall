@@ -1,10 +1,9 @@
 --------------------------------------------------------------------------------
--- Cys's Guild Hall - Roster tab
--- Left: every member (alts folded under their main when alt grouping is on) with
--- class, level, rank, professions and when they were last on. Members who run
--- Cys's Guild Hall carry its seal. Right: the picked member in full: notes, alts,
--- every character's professions and skill, addon version.
--- View dropdown > Officer: auto-promote rules (level X+ in rank A -> rank B, one
+-- Cys's Guild Hall - Members page
+-- Left: every member (alts folded under their main when alt grouping is on): name,
+-- level, and where they are or when they were last on. Right: the picked member's card:
+-- rank, notes, professions, then a line per alt that opens to its professions.
+-- Officer tools (Show dropdown on top): auto-promote rules (level X+ in rank A -> rank B, one
 -- list) and inactive members (whole player offline N+ days). Forever blocks addons from
 -- GuildPromote / GuildUninvite, so the buttons open Blizzard's guild window and say who
 -- to click; the change itself is made there.
@@ -15,7 +14,8 @@ local UI = {}
 GH.RosterPanel = UI
 
 local SOFT = { 0.84, 0.77, 0.62, 1 }
-local ROWS, ROW_H, HEAD_H = 15, 22, 18
+local LIST_W, ROWS, ROW_H = 300, 13, 28      -- same list as on Crafting
+local CARD_TOP, CARD_H = 62, 23             -- lines of the member card
 -- small gold "GH" coin: the full seal is too detailed to read at row size
 local LOGO = "Interface\\AddOns\\CysGuildHall\\Media\\Mark"
 local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"
@@ -25,7 +25,8 @@ local PROF_ICON = {
 }
 
 local panel
-local state = { sel = nil, offset = 0, query = "", online = false, sort = "online", list = {}, view = "members", dueOff = 0, idleOff = 0 }
+local state = { sel = nil, offset = 0, query = "", show = "all", sort = "online", list = {}, view = "members", dueOff = 0, idleOff = 0,
+    altOpen = {}, card = {}, cardOff = 0 }
 
 local Paint, PaintList
 
@@ -47,11 +48,6 @@ local function SetClassIcon(tex, class)
     else
         tex:Hide()
     end
-end
-
--- gold-tick section heading inside a text block (same look as S.Heading)
-local function Head(text)
-    return "|TInterface\\Buttons\\WHITE8x8:10:2:0:-1:8:8:0:8:0:8:224:174:44|t |cffe8b54a" .. text .. "|r"
 end
 
 -- zone of the character a player is on right now
@@ -182,7 +178,7 @@ local function List()
     for _, p in ipairs(Build()) do
         total = total + 1
         if p.online then on = on + 1 end
-        if (not state.online or p.online) and Matches(p, q) then out[#out + 1] = p end
+        if (state.show == "all" or (state.show == "online" and p.online) or (state.show == "users" and p.ver)) and Matches(p, q) then out[#out + 1] = p end
     end
     table.sort(out, SORTS[state.sort] or SORTS.online)
     return out, total, on, users
@@ -195,7 +191,7 @@ end
 --------------------------------------------------------------------------------
 local LEVELS = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 }
 local DAYS = { 7, 14, 21, 30, 45, 60, 90 }
-local MAX_RULES, DUE_ROWS, IDLE_ROWS = 5, 7, 12
+local MAX_RULES, DUE_ROWS, IDLE_ROWS = 5, 8, 14
 
 -- Blizzard's guild window (offline members shown). Never touches GuildFrame's own
 -- fields: that would taint its Rank dropdown and Remove button.
@@ -221,6 +217,9 @@ end
 
 local function CanPromote() return CanGuildPromote and CanGuildPromote() and true or false end
 local function CanRemove() return CanGuildRemove and CanGuildRemove() and true or false end
+
+-- officer tools show for anyone who can use part of them
+function UI.CanOfficer() return GH.IsOfficer() or CanPromote() or CanRemove() end
 
 local function RankName(idx)
     for _, r in ipairs(GH.RankNames()) do if r[1] == idx then return r[2] end end
@@ -362,25 +361,151 @@ end
 --------------------------------------------------------------------------------
 -- Paint
 --------------------------------------------------------------------------------
+-- the lines of the member card: notes, professions of the main, then one line per alt
+-- (click one to see its professions)
+local function ProfLines(out, full, indent)
+    local pr = Profs(full)
+    local pids = {}
+    for pid in pairs(pr or {}) do pids[#pids + 1] = pid end
+    table.sort(pids, function(a, b)
+        local x, y = pr[a].s or 0, pr[b].s or 0
+        if x ~= y then return x > y end
+        return a < b
+    end)
+    for _, pid in ipairs(pids) do
+        local x = pr[pid]
+        local n = x.r and #x.r or 0
+        out[#out + 1] = { k = "prof", pid = pid, indent = indent, name = GH.ProfName(pid), spec = GH.Prof.SpecName and GH.Prof.SpecName(x.x),
+            skill = (x.m and x.m > 0) and ("%d / %d"):format(x.s or 0, x.m) or tostring(x.s or 0),
+            recipes = n > 0 and (n .. (n == 1 and " recipe" or " recipes")) or "" }
+    end
+    return #pids, pids
+end
+
+local function CardLines(p)
+    local out = {}
+    local e = p.e
+    if e.note and e.note ~= "" then out[#out + 1] = { k = "note", name = "Note", text = e.note } end
+    if e.onote and e.onote ~= "" then out[#out + 1] = { k = "note", name = "Officer note", text = e.onote } end
+    out[#out + 1] = { k = "note", name = "Guild Hall", text = p.ver and (p.ver == "?" and "Yes" or "Version " .. p.ver) or "|cffb3a78cDoesn't run it|r" }
+    out[#out + 1] = { k = "head", name = "Professions" }
+    if ProfLines(out, p.full) == 0 then
+        out[#out + 1] = { k = "info", text = not p.ver and "They show for members who run Cys's Guild Hall."
+            or #p.alts > 0 and "None shared for this character." or "None shared yet." }
+    end
+    if #p.alts > 0 then
+        out[#out + 1] = { k = "head", name = ("Alts  |cffd6c49e%d|r"):format(#p.alts) }
+        -- the ones with professions first
+        local alts, has = {}, {}
+        for i, a in ipairs(p.alts) do alts[i] = a; has[a] = next(Profs(a) or {}) ~= nil end
+        table.sort(alts, function(a, b)
+            if has[a] ~= has[b] then return has[a] end
+            return a < b
+        end)
+        local q = state.query:lower()
+        for _, a in ipairs(alts) do
+            local open = state.altOpen[a]
+            -- searching for an alt opens it
+            if open == nil and q ~= "" then open = GH.Short(a):lower():find(q, 1, true) ~= nil end
+            open = has[a] and open or false
+            local line = { k = "alt", full = a, e = GH.roster[a] or {}, has = has[a], open = open }
+            out[#out + 1] = line
+            if open then
+                ProfLines(out, a, true)
+            elseif has[a] then
+                local _, pids = ProfLines({}, a)
+                line.pids = pids
+            end
+        end
+    end
+    return out
+end
+
+local function PaintCard()
+    local T = S.T()
+    local d = panel.detail
+    local list = state.card or {}
+    local n = math.min(#d.rows, math.max(1, math.floor((d:GetHeight() - CARD_TOP - (d.off:IsShown() and 42 or 10)) / CARD_H)))
+    local max = math.max(0, #list - n)
+    state.cardOff = math.min(state.cardOff, max)
+    state.cardMax = max
+    for i, r in ipairs(d.rows) do
+        local x = i <= n and list[state.cardOff + i] or nil
+        r.data = x
+        r:SetShown(x and true or false)
+        if x then
+            local k = x.k
+            r.bar:SetShown(k == "head")
+            r.band:SetShown(k == "alt")
+            r.icon:SetShown(k == "prof" or k == "alt")
+            r.fold:SetText(k == "alt" and x.has and (x.open and "-" or "+") or "")
+            for _, t in ipairs(r.prof) do t:Hide() end
+            local left = 0
+            r.mid:SetText("")
+            r.right:SetText("")
+            r.right:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+            r.text:SetTextColor(T.text[1], T.text[2], T.text[3])
+            if k == "head" then
+                left = 7
+                r.text:SetText(x.name)
+                r.text:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
+            elseif k == "note" then
+                r.text:SetText(x.name)
+                r.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+                r.mid:SetText(x.text)
+            elseif k == "info" then
+                r.text:SetText(x.text)
+                r.text:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+            elseif k == "prof" then
+                left = x.indent and 40 or 0
+                r.icon:SetTexture(ProfIcon(x.pid))
+                r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                r.text:SetText(x.name .. (x.spec and ("  |cff9cc4ff" .. x.spec .. "|r") or ""))
+                r.right:SetText((x.recipes ~= "" and ("|cffb3a78c" .. x.recipes .. "|r     ") or "") .. x.skill)
+            elseif k == "alt" then
+                left = 20
+                SetClassIcon(r.icon, x.e.class)
+                r.text:SetText("|cff" .. ClassHex(x.e.class) .. GH.Short(x.full) .. "|r" .. (x.e.level and ("   |cffb3a78cLevel " .. x.e.level .. "|r") or ""))
+                if x.e.online then r.right:SetText("|cff58d873Online|r") end
+                for i2, pid in ipairs(x.pids or {}) do
+                    local t = r.prof[i2]
+                    if t then
+                        t:SetTexture(ProfIcon(pid))
+                        t:ClearAllPoints()
+                        t:SetPoint("RIGHT", -(x.e.online and 52 or 6) - (math.min(#x.pids, #r.prof) - i2) * 19, 0)
+                        t:Show()
+                    end
+                end
+            end
+            r.icon:ClearAllPoints()
+            r.icon:SetPoint("LEFT", left, 0)
+            r.text:ClearAllPoints()
+            r.text:SetPoint("LEFT", left + (r.icon:IsShown() and 24 or 0), 0)
+        end
+    end
+    d.sb:ClearAllPoints()
+    d.sb:SetPoint("TOPRIGHT", -5, -CARD_TOP)
+    d.sb:SetPoint("BOTTOMRIGHT", -5, d.off:IsShown() and 42 or 10)
+    d.sb:Update(state.cardOff, max, n, math.max(1, #list))
+end
+
 local function PaintDetail(p)
     local d = panel.detail
     d.body:SetShown(p and true or false)
     d.none:SetShown(not p)
     if not p then
-        d.none:SetText(GH.rosterCount == 0 and "Reading the guild roster..." or "Pick a member.")
+        d.none:SetText(GH.rosterCount == 0 and "Reading the guild roster..." or "Nobody to show.")
         return
     end
     local e = p.e
     SetClassIcon(d.cls, e.class)
     d.name:SetText("|cff" .. ClassHex(e.class) .. GH.Short(p.full) .. "|r")
     d.logo:SetShown(p.ver and true or false)
-    local line = ("Level %d"):format(e.level or 0)
-    if e.rankName then line = line .. "  -  " .. e.rankName end
-    d.sub:SetText(line)
+    d.sub:SetText(("Level %d"):format(e.level or 0) .. (e.rankName and ("  -  " .. e.rankName) or ""))
     if p.online then
-        local where = GH.roster[p.onChar] and GH.roster[p.onChar].zone
+        local where = ZoneOf(p)
         local who = p.onChar ~= p.full and (" on " .. GH.Short(p.onChar)) or ""
-        d.where:SetText("|cff4fd66bOnline|r" .. who .. (where and where ~= "" and ("  |cffd6c49e" .. where .. "|r") or ""))
+        d.where:SetText("|cff58d873Online|r" .. who .. (where and ("  |cffd6c49e" .. where .. "|r") or ""))
     else
         local t = LastText({ lastH = p.lastH })
         d.where:SetText(t ~= "" and ("Last on " .. t .. " ago") or "Offline")
@@ -390,9 +515,6 @@ local function PaintDetail(p)
     -- officers: put a member who doesn't run the addon under a main
     local off = not p.ver and GH.IsOfficer()
     d.off:SetShown(off)
-    d.text:ClearAllPoints()
-    d.text:SetPoint("TOPLEFT", d.where, "BOTTOMLEFT", 0, -10)
-    d.text:SetPoint("BOTTOMRIGHT", d.body, "BOTTOMRIGHT", -10, off and 40 or 10)
     if off then
         d.off.who = p.full
         local m = GH.OfficerMainOf(p.full)
@@ -400,93 +522,33 @@ local function PaintDetail(p)
         d.offEdit.hint:SetShown(d.offEdit:GetText() == "")
         d.offClear:SetShown(m and true or false)
     end
-
-    local lines = {}
-    local function Add(s) lines[#lines + 1] = s end
-    if e.note and e.note ~= "" then Add("|cffe8b54aNote:|r " .. e.note) end
-    if e.onote and e.onote ~= "" then Add("|cffe8b54aOfficer note:|r " .. e.onote) end
-    Add(p.ver and ("|cffe8b54aCys's Guild Hall|r " .. (p.ver == "?" and "" or p.ver)) or "|cffb3a78cDoesn't run Cys's Guild Hall|r")
-    Add(" ")
-    Add(Head("Professions"))
-    -- professions per character (main first, then alts)
-    local any = false
-    for _, c in ipairs({ p.full, unpack(p.alts) }) do
-        local pr = Profs(c)
-        if pr and next(pr) then
-            any = true
-            local ce = GH.roster[c] or {}
-            Add("|cff" .. ClassHex(ce.class) .. GH.Short(c) .. "|r" .. (ce.level and ("  |cffb3a78c" .. ce.level .. "|r") or ""))
-            local pids = {}
-            for pid in pairs(pr) do pids[#pids + 1] = pid end
-            table.sort(pids, function(a, b) return (pr[a].s or 0) > (pr[b].s or 0) or ((pr[a].s or 0) == (pr[b].s or 0) and a < b) end)
-            for _, pid in ipairs(pids) do
-                local x = pr[pid]
-                local skill = (x.m and x.m > 0) and ("%d / %d"):format(x.s or 0, x.m) or tostring(x.s or 0)
-                local n = x.r and #x.r or 0
-                local sp = GH.Prof.SpecName and GH.Prof.SpecName(x.x)
-                Add(("   |T%d:14:14|t %s%s  |cffd6c49e%s%s|r"):format(ProfIcon(pid), GH.ProfName(pid), sp and ("  |cff9cc4ff" .. sp .. "|r") or "", skill, n > 0 and ("  -  " .. n .. (n == 1 and " recipe" or " recipes")) or ""))
-            end
-        end
-    end
-    if not any then
-        Add(p.ver and "|cffb3a78cNo professions shared yet.|r" or "|cffb3a78cProfessions show for members who run Cys's Guild Hall.|r")
-    end
-    -- alts without professions still listed
-    local bare = {}
-    for _, a in ipairs(p.alts) do
-        local pr = Profs(a)
-        if not pr or not next(pr) then
-            local ae = GH.roster[a] or {}
-            bare[#bare + 1] = "|cff" .. ClassHex(ae.class) .. GH.Short(a) .. "|r" .. (ae.level and ("  |cffb3a78c" .. ae.level .. "|r") or "") .. (ae.online and "  |cff4fd66bonline|r" or "")
-        end
-    end
-    if #bare > 0 then
-        Add(" ")
-        Add(Head(#bare == #p.alts and "Alts" or "Other alts"))
-        for _, b in ipairs(bare) do Add("   " .. b) end
-    end
-    d.text:SetText(table.concat(lines, "\n"))
+    if state.cardOf ~= p.full then state.cardOf, state.cardOff = p.full, 0 end
+    state.card = CardLines(p)
+    PaintCard()
 end
 
 function PaintList(list)
     local maxOff = math.max(0, #list - ROWS)
     if state.offset > maxOff then state.offset = maxOff end
+    local byRank = state.sort == "rank"
     for i = 1, ROWS do
         local r = panel.rows[i]
         local p = list[state.offset + i]
         r.data = p
+        r:SetShown(p and true or false)
         if p then
-            r:Show()
             local e = p.e
             SetClassIcon(r.cls, e.class)
-            local name = GH.Short(p.full)
-            if not p.online then name = "|cffb3a78c" .. name .. "|r" else name = "|cff" .. ClassHex(e.class) .. name .. "|r" end
-            r.name:SetText(name .. (#p.alts > 0 and ("  |cffd6c49e+" .. #p.alts .. "|r") or ""))
-            r.logo:SetShown(p.ver and true or false)
+            r.name:SetText(("|cff%s%s|r"):format(p.online and ClassHex(e.class) or "b3a78c", GH.Short(p.full))
+                .. (#p.alts > 0 and ("  |cffd6c49e+" .. #p.alts .. "|r") or ""))
             r.lvl:SetText(e.level or "")
-            r.rank:SetText(e.rankName or "")
-            for k = 1, 4 do
-                local pid = p.pids[k]
-                if pid then r.prof[k]:SetTexture(ProfIcon(pid)); r.prof[k]:Show() else r.prof[k]:Hide() end
-            end
-            if p.online then
-                r.last:SetText("|cff4fd66b" .. (ZoneOf(p) or "Online") .. "|r")
-            else
-                r.last:SetText(LastText({ lastH = p.lastH }))
-            end
+            if byRank then r.last:SetText(e.rankName or "")
+            elseif p.online then r.last:SetText("|cff58d873" .. (ZoneOf(p) or "Online") .. "|r")
+            else r.last:SetText(LastText({ lastH = p.lastH })) end
             r.sel:SetShown(p.full == state.sel)
-        else
-            r:Hide()
         end
     end
-    panel.sb:Update(state.offset, maxOff, ROWS, #list)
-    -- column headers: the active sort in gold with an underline
-    for key, h in pairs(panel.heads) do
-        local on = key == state.sort
-        local c = on and S.T().accent or SOFT
-        h.text:SetTextColor(c[1], c[2], c[3])
-        h.line:SetShown(on)
-    end
+    panel.sb:Update(state.offset, maxOff, ROWS, math.max(1, #list))
 end
 
 function Paint()
@@ -495,36 +557,33 @@ function Paint()
     for _, w in ipairs(panel.memberParts) do w:SetShown(not offView) end
     panel.off:SetShown(offView)
     if offView then PaintOfficer(); return end
-    local list, total, on, users = List()
+    panel.showDD:Refresh()
+    panel.sortDD:Refresh()
+    local list, total, on = List()
     state.list = list
     local sel
     for _, p in ipairs(list) do if p.full == state.sel then sel = p end end
     if not sel and list[1] then sel = list[1]; state.sel = sel.full end
-    panel.count:SetText(("%d members  -  |cff4fd66b%d online|r"):format(total, on))
-    -- players (main + alts as one) who run the addon on any of their characters
-    panel.key:SetText(("|T%s:14:14|t %d %s Cys's Guild Hall"):format(LOGO, users, users == 1 and "runs" or "run"))
+    panel.count:SetText(("%d members, |cff58d873%d online|r"):format(total, on))
     panel.empty:SetText(#list == 0 and (GH.rosterCount == 0 and "Reading the guild roster..." or "Nobody matches.") or "")
     PaintList(list)
     PaintDetail(sel)
 end
 UI.Paint = Paint
 
--- "members" or "off" (officer tools)
+-- "members" or "off" (officer tools); the window's Show dropdown switches between them
 function UI.SetView(v)
     state.view = v
-    if panel and panel.view then panel.view:Refresh() end
     Paint()
 end
 
 UI.ProfIcon = ProfIcon
 
--- open the Members tab on one player (Home search)
+-- open the Members page on one player (Home search)
 function UI.Select(full)
-    UI.SetView("members")
     if GH.Window then GH.Window.Open(nil, "roster") end
     if not panel then return end
-    state.online, state.offset = false, 0
-    if panel.onlineCheck then panel.onlineCheck:Refresh() end
+    state.show, state.offset = "all", 0
     state.sel = GH.MainOf(full) or full
     panel.search:SetText(GH.Short(full))
     Paint()
@@ -559,42 +618,45 @@ function UI.Build(frame)
         Paint()
     end)
 
-    -- filter row
-    local search = S.EditBox(panel, 130, 22)
-    search:SetPoint("TOPLEFT", 10, -10)
+    -- filter row (same spots as on Crafting)
+    local search = S.EditBox(panel, LIST_W, 24)
+    search:SetPoint("TOPLEFT", 8, -4)
     search:SetSearch()
-    search.hint:SetText("Name, rank or prof.")
+    search.hint:SetText("Search by name, alt, rank or profession...")
     search:SetScript("OnTextChanged", function(e)
         e.hint:SetShown(e:GetText() == "")
         state.query = e:GetText() or ""
         state.offset = 0
         Paint()
     end)
-    search:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
     panel.search = search
-    local onl = S.Check(panel, "Online", function() return state.online end, function(v)
-        state.online = v
-        state.offset = 0
-        Paint()
-    end)
-    panel.onlineCheck = onl
-    onl:SetPoint("LEFT", search, "RIGHT", 8, 0)
-    local sort = S.Dropdown(panel, 96, 22, function()
-        return { { "online", "Last online" }, { "name", "Name" }, { "level", "Level" }, { "rank", "Rank" } }
+    local function Tip(w, title)
+        w:HookScript("OnEnter", function(s)
+            GameTooltip:SetOwner(s, "ANCHOR_TOP")
+            GameTooltip:SetText(title, 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        w:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    local show = S.Dropdown(panel, 148, 24, function(open)
+        local _, total, on, users
+        if open then _, total, on, users = List() end
+        return { { "all", "Everyone", total }, { "online", "Online now", on }, { "users", "Run Guild Hall", users } }
+    end, function() return state.show end, function(v) state.show = v; state.offset = 0; Paint() end)
+    show:SetPoint("LEFT", search, "RIGHT", 10, 0)
+    Tip(show, "Who to list")
+    panel.showDD = show
+    local sort = S.Dropdown(panel, 148, 24, function()
+        return { { "online", "By last online" }, { "name", "A-Z" }, { "level", "By level" }, { "rank", "By rank" } }
     end, function() return state.sort end, function(v) state.sort = v; state.offset = 0; Paint() end)
+    sort:SetPoint("LEFT", show, "RIGHT", 6, 0)
+    Tip(sort, "Sort by")
     panel.sortDD = sort
-    sort:SetPoint("TOPLEFT", panel, "TOPLEFT", 226, -10)
-    sort:HookScript("OnEnter", function(s)
-        GameTooltip:SetOwner(s, "ANCHOR_TOP")
-        GameTooltip:SetText("Sort by", 1, 1, 1)
-        GameTooltip:Show()
-    end)
-    sort:HookScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- members list
     local box = S.Panel(panel, T.field)
-    box:SetPoint("TOPLEFT", 10, -40)
-    box:SetSize(480, HEAD_H + ROWS * ROW_H + 4)
+    box:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 0, -8)
+    box:SetSize(LIST_W, ROWS * ROW_H + 4)
     box:EnableMouseWheel(true)
     box:SetScript("OnMouseWheel", function(_, delta)
         state.offset = math.max(0, state.offset - delta * 3)
@@ -604,96 +666,34 @@ function UI.Build(frame)
         state.offset = off
         PaintList(state.list)
     end)
-    panel.sb:SetPoint("TOPRIGHT", -3, -3 - HEAD_H)
-    panel.sb:SetPoint("BOTTOMRIGHT", -3, 3)
-    -- column headers (click to sort; Professions doesn't sort)
-    local sep = box:CreateTexture(nil, "ARTWORK")
-    sep:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.25)
-    sep:SetHeight(1)
-    sep:SetPoint("TOPLEFT", 2, -HEAD_H - 1)
-    sep:SetPoint("TOPRIGHT", -2, -HEAD_H - 1)
-    panel.heads = {}
-    local HEADS = {
-        { "name", "Name", 42, 150, "LEFT" }, { "level", "Lvl", 202, 22, "RIGHT" }, { "rank", "Rank", 230, 76, "LEFT" },
-        { nil, "Profs", 314, 66, "LEFT" }, { "online", "Status", 384, 76, "RIGHT" },
-    }
-    for _, hd in ipairs(HEADS) do
-        local key = hd[1]
-        local h = CreateFrame("Button", nil, box)
-        h:SetSize(hd[4], HEAD_H)
-        h:SetPoint("TOPLEFT", hd[3], -1)
-        h.text = S.Text(h, 10, SOFT, hd[5])
-        h.text:SetAllPoints()
-        h.text:SetText(hd[2]:upper())
-        if key then
-            h.line = h:CreateTexture(nil, "ARTWORK")
-            h.line:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.9)
-            h.line:SetHeight(1)
-            h.line:SetWidth(math.min(hd[4], h.text:GetStringWidth() + 2))
-            h.line:SetPoint(hd[5] == "RIGHT" and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, 2)
-            h.line:Hide()
-            panel.heads[key] = h
-            h:SetScript("OnClick", function()
-                state.sort = key
-                state.offset = 0
-                if panel.sortDD and panel.sortDD.Refresh then panel.sortDD:Refresh() end
-                Paint()
-            end)
-            h:SetScript("OnEnter", function(s)
-                s.text:SetTextColor(1, 1, 1)
-                GameTooltip:SetOwner(s, "ANCHOR_TOP")
-                GameTooltip:SetText("Sort by " .. (key == "online" and "last online" or hd[2]:lower()), 1, 1, 1)
-                GameTooltip:Show()
-            end)
-            h:SetScript("OnLeave", function()
-                GameTooltip:Hide()
-                PaintList(state.list)
-            end)
-        end
-    end
+    panel.sb:SetPoint("TOPRIGHT", -1, -3)
+    panel.sb:SetPoint("BOTTOMRIGHT", -1, 3)
     panel.rows = {}
     for i = 1, ROWS do
         local r = CreateFrame("Button", nil, box)
         r:SetHeight(ROW_H)
-        r:SetPoint("TOPLEFT", 2, -2 - HEAD_H - (i - 1) * ROW_H)
-        r:SetPoint("TOPRIGHT", -14, -2 - HEAD_H - (i - 1) * ROW_H)
+        r:SetPoint("TOPLEFT", 2, -2 - (i - 1) * ROW_H)
+        r:SetPoint("TOPRIGHT", -8, -2 - (i - 1) * ROW_H)
         if i % 2 == 0 then S.Tex(r, "BACKGROUND", { 1, 1, 1, 0.022 }, -1):SetAllPoints() end
         r.hl = S.Tex(r, "BACKGROUND", T.cardHover)
         r.hl:SetAllPoints()
         r.hl:Hide()
         r.sel = S.Selection(r)
-        r.sel:SetAllPoints()
         r.sel:Hide()
         r.cls = r:CreateTexture(nil, "ARTWORK")
-        r.cls:SetSize(15, 15)
-        r.cls:SetPoint("LEFT", 5, 0)
-        r.logo = r:CreateTexture(nil, "ARTWORK")
-        r.logo:SetSize(15, 15)
-        r.logo:SetPoint("LEFT", 22, 0)
-        r.logo:SetTexture(LOGO)
-        r.name = S.Text(r, 12, T.text)
-        r.name:SetPoint("LEFT", 40, 0)
-        r.name:SetWidth(158)
-        r.name:SetWordWrap(false)
-        r.lvl = S.Text(r, 11, T.text, "RIGHT")
-        r.lvl:SetPoint("LEFT", 200, 0)
-        r.lvl:SetWidth(22)
-        r.rank = S.Text(r, 11, SOFT)
-        r.rank:SetPoint("LEFT", 228, 0)
-        r.rank:SetWidth(78)
-        r.rank:SetWordWrap(false)
-        r.prof = {}
-        for k = 1, 4 do
-            local t = r:CreateTexture(nil, "ARTWORK")
-            t:SetSize(15, 15)
-            t:SetPoint("LEFT", 312 + (k - 1) * 17, 0)
-            t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-            r.prof[k] = t
-        end
-        r.last = S.Text(r, 11, T.dim, "RIGHT")
-        r.last:SetPoint("RIGHT", -6, 0)
-        r.last:SetWidth(74)
+        r.cls:SetSize(18, 18)
+        r.cls:SetPoint("LEFT", 8, 0)
+        r.last = S.Text(r, 11, SOFT, "RIGHT")
+        r.last:SetPoint("RIGHT", -8, 0)
+        r.last:SetWidth(84)
         r.last:SetWordWrap(false)
+        r.lvl = S.Text(r, 12, T.text, "RIGHT")
+        r.lvl:SetPoint("RIGHT", r.last, "LEFT", -4, 0)
+        r.lvl:SetWidth(20)
+        r.name = S.Text(r, 13, T.text)
+        r.name:SetPoint("LEFT", 32, 0)
+        r.name:SetPoint("RIGHT", r.lvl, "LEFT", -6, 0)
+        r.name:SetWordWrap(false)
         r:SetScript("OnClick", function(s)
             if s.data then state.sel = s.data.full; Paint() end
         end)
@@ -716,61 +716,109 @@ function UI.Build(frame)
         r:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
         panel.rows[i] = r
     end
-    panel.empty = S.Text(box, 11, SOFT, "CENTER")
+    panel.empty = S.Text(box, 12, SOFT, "CENTER")
     panel.empty:SetPoint("CENTER")
-    panel.count = S.Text(panel, 11, SOFT)
-    panel.count:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -6)
-    local key = S.Text(panel, 10, T.dim, "RIGHT")
-    key:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", -2, -7)
-    key:SetText("|T" .. LOGO .. ":14:14|t runs Cys's Guild Hall")
-    panel.key = key
+    panel.count = S.Text(panel, 12, SOFT)
+    panel.count:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 4, -10)
 
-    -- detail
-    local d = S.Panel(panel, T.field)
-    d:SetPoint("TOPLEFT", 500, -10)
-    d:SetPoint("BOTTOMRIGHT", -10, 10)
+    -- the picked member
+    local d = S.Panel(panel, T.card)
+    d:SetPoint("TOPLEFT", search, "BOTTOMRIGHT", 10, -8)
+    d:SetPoint("BOTTOMRIGHT", -8, 8)
     panel.detail = d
-    d.none = S.Text(d, 11, SOFT, "CENTER")
+    S.Watermark(d)
+    d.none = S.Text(d, 12, SOFT, "CENTER")
     d.none:SetPoint("CENTER")
-    d.none:SetWidth(220)
+    d.none:SetWidth(300)
     local body = CreateFrame("Frame", nil, d)
     body:SetAllPoints()
+    body:EnableMouseWheel(true)
+    body:SetScript("OnMouseWheel", function(_, delta)
+        if (state.cardMax or 0) <= 0 then return end
+        state.cardOff = math.max(0, math.min(state.cardMax, state.cardOff - delta * 2))
+        PaintCard()
+    end)
     d.body = body
     d.cls = body:CreateTexture(nil, "ARTWORK")
-    d.cls:SetSize(20, 20)
-    d.cls:SetPoint("TOPLEFT", 10, -10)
+    d.cls:SetSize(36, 36)
+    d.cls:SetPoint("TOPLEFT", 12, -12)
     d.name = S.Text(body, 15, T.text)
-    d.name:SetPoint("LEFT", d.cls, "RIGHT", 6, 0)
+    d.name:SetPoint("TOPLEFT", d.cls, "TOPRIGHT", 10, 0)
     d.name:SetWordWrap(false)
     d.logo = body:CreateTexture(nil, "ARTWORK")
-    d.logo:SetSize(18, 18)
+    d.logo:SetSize(16, 16)
     d.logo:SetPoint("LEFT", d.name, "RIGHT", 6, 0)
     d.logo:SetTexture(LOGO)
-    d.sub = S.Text(body, 11, T.text)
-    d.sub:SetPoint("TOPLEFT", d.cls, "BOTTOMLEFT", 0, -6)
-    d.where = S.Text(body, 11, SOFT)
-    d.where:SetPoint("TOPLEFT", d.sub, "BOTTOMLEFT", 0, -4)
-    d.where:SetPoint("RIGHT", body, "RIGHT", -10, 0)
+    d.sub = S.Text(body, 12, SOFT)
+    d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -5)
+    d.where = S.Text(body, 11, SOFT, "RIGHT")
+    d.where:SetPoint("TOPRIGHT", -12, -38)
+    d.where:SetWidth(230)
     d.where:SetWordWrap(false)
-    d.text = S.Text(body, 11, T.text)
-    d.text:SetPoint("TOPLEFT", d.where, "BOTTOMLEFT", 0, -10)
-    d.text:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -10, 10)
-    d.text:SetJustifyV("TOP")
-    d.text:SetWordWrap(true)
-    if d.text.SetSpacing then d.text:SetSpacing(3) end
 
     -- whisper the player (their online character)
-    d.whisper = S.Button(body, 64, 20, "Whisper")
-    d.whisper:SetPoint("TOPRIGHT", -10, -10)
+    d.whisper = S.Button(body, 80, 22, "Whisper")
+    d.whisper:SetPoint("TOPRIGHT", -12, -10)
     d.whisper:HookScript("OnClick", function(s)
         if s.who then ChatFrame_SendTell(GH.RosterName(s.who)) end
     end)
 
+    d.rows = {}
+    for i = 1, 16 do
+        local r = CreateFrame("Button", nil, body)
+        r:SetHeight(CARD_H)
+        r:SetPoint("TOPLEFT", 12, -CARD_TOP - (i - 1) * CARD_H)
+        r:SetPoint("RIGHT", body, "RIGHT", -18, 0)
+        r.band = S.Tex(r, "BACKGROUND", { 1, 1, 1, 0.025 })
+        r.band:SetPoint("TOPLEFT", 0, -1)
+        r.band:SetPoint("BOTTOMRIGHT", 0, 1)
+        r.hl = S.Tex(r, "BACKGROUND", T.cardHover, 1)
+        r.hl:SetAllPoints()
+        r.hl:Hide()
+        r.bar = S.Tex(r, "ARTWORK", T.brand)
+        r.bar:SetSize(2, 11)
+        r.bar:SetPoint("LEFT")
+        r.fold = S.Text(r, 14, T.brand, "CENTER")
+        r.fold:SetPoint("LEFT", 3, 0)
+        r.fold:SetWidth(12)
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(18, 18)
+        r.right = S.Text(r, 12, SOFT, "RIGHT")
+        r.right:SetPoint("RIGHT", -6, 0)
+        r.text = S.Text(r, 12, T.text)
+        r.text:SetWordWrap(false)
+        r.mid = S.Text(r, 12, T.text)
+        r.mid:SetPoint("LEFT", 90, 0)
+        r.mid:SetPoint("RIGHT", -6, 0)
+        r.mid:SetWordWrap(false)
+        r.prof = {}
+        for k = 1, 5 do
+            local t = r:CreateTexture(nil, "ARTWORK")
+            t:SetSize(16, 16)
+            t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            r.prof[k] = t
+        end
+        r:SetScript("OnClick", function(s)
+            local x = s.data
+            if x and x.k == "alt" and x.has then
+                state.altOpen[x.full] = not x.open
+                Paint()
+            end
+        end)
+        r:SetScript("OnEnter", function(s)
+            local x = s.data
+            if x and x.k == "alt" and x.has then s.hl:Show() end
+        end)
+        r:SetScript("OnLeave", function(s) s.hl:Hide() end)
+        d.rows[i] = r
+    end
+    d.sb = ScrollBar(body, function(off) state.cardOff = off; PaintCard() end)
+
     -- officer row: "Alt of [main] Set / Clear"
     local off = CreateFrame("Frame", nil, body)
     off:SetHeight(22)
-    off:SetPoint("BOTTOMLEFT", 10, 10)
-    off:SetPoint("BOTTOMRIGHT", -10, 10)
+    off:SetPoint("BOTTOMLEFT", 12, 10)
+    off:SetPoint("BOTTOMRIGHT", -12, 10)
     d.off = off
     local lbl = S.Text(off, 11, SOFT)
     lbl:SetPoint("LEFT")
@@ -806,18 +854,12 @@ function UI.Build(frame)
         f:HookScript("OnLeave", function() GameTooltip:Hide() end)
     end
 
-    panel.memberParts = { search, onl, sort, box, panel.count, key, d }
+    panel.memberParts = { search, show, sort, box, panel.count, d }
 
-    -- view: members or officer tools
-    local view = S.Dropdown(panel, 104, 22, function()
-        return { { "members", "Members" }, { "off", "Officer tools" } }
-    end, function() return state.view end, function(v) UI.SetView(v) end)
-    view:SetPoint("TOPLEFT", panel, "TOPLEFT", 326, -10)
-    panel.view = view
-
+    -- officer tools
     local off = CreateFrame("Frame", nil, panel)
-    off:SetPoint("TOPLEFT", 10, -40)
-    off:SetPoint("BOTTOMRIGHT", -10, 10)
+    off:SetPoint("TOPLEFT", 8, -4)
+    off:SetPoint("BOTTOMRIGHT", -8, 8)
     off:Hide()
     panel.off = off
     off.none = S.Text(off, 11, SOFT, "CENTER")

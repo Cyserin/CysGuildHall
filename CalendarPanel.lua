@@ -143,6 +143,10 @@ local function Prune()
     if pruned or not g or not g.calRoles then return end
     pruned = true
     local old = time() - 40 * 86400
+    for k, ev in pairs(GH.db.calYou or {}) do
+        for n, a in pairs(ev) do if (a.t or 0) < old then ev[n] = nil end end
+        if not next(ev) then GH.db.calYou[k] = nil end
+    end
     for k, r in pairs(g.calRoles) do
         for n, e in pairs(r) do
             if (e.t or 0) < old then r[n] = nil end
@@ -159,6 +163,87 @@ local function StatusText(st)
     local s = STATUS[st]
     if not s then return "" end
     return "|cff" .. s[2] .. s[1] .. "|r"
+end
+
+--------------------------------------------------------------------------------
+-- Are you in? The game only knows the character you're on, so a sign-up from another
+-- of your characters, or from the Discord post, counts here too.
+-- GH.db.calYou[event key][full] = { st, t }: what each of your characters answered.
+--------------------------------------------------------------------------------
+local ANSWERED = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true }
+
+-- this account's characters, and everyone under the same main as you
+local function IsMine(full)
+    if not full then return false end
+    local me = GH.Me()
+    if full == me or (GH.db.mine and GH.db.mine[full]) then return true end
+    return (GH.MainOfAny(full) or full) == (GH.MainOfAny(me) or me)
+end
+
+local function SaveYou(key, full, st)
+    local all = GH.db.calYou or {}
+    GH.db.calYou = all
+    local ev = all[key]
+    if ANSWERED[st] then
+        if not ev then ev = {}; all[key] = ev end
+        if not ev[full] or ev[full].st ~= st then ev[full] = { st = st, t = time() } end
+    elseif ev and ev[full] then
+        ev[full] = nil
+        if not next(ev) then all[key] = nil end
+    end
+end
+
+-- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
+local DSTATUS = { going = 101, tentative = 102, out = 103 }
+local function DiscordFor(key)
+    local all = _G.CysGuildHall_DiscordSignups
+    return type(all) == "table" and key and type(all[key]) == "table" and all[key] or nil
+end
+
+-- your answer to an event (nil = none yet) and the character it came from
+local function You(e)
+    if not e then return nil end
+    if ANSWERED[e.st] then return e.st, GH.Me() end
+    local best, who
+    local function Try(st, full)
+        if not STATUS[st] then return end
+        local b = STATUS[st][3]
+        local old = best and STATUS[best][3] or 9
+        if b < old or (b == old and full < who) then best, who = st, full end
+    end
+    for full, a in pairs(GH.db.calYou and GH.db.calYou[e.key] or {}) do
+        if IsMine(full) then Try(a.st, full) end
+    end
+    for _, d in ipairs(DiscordFor(e.key) or {}) do
+        local n = d.n and d.n:lower()
+        local st = DSTATUS[d.b]
+        if n and st then
+            local full
+            for c in pairs(GH.db.mine or {}) do if GH.Short(c):lower() == n then full = c end end
+            full = full or GH.Canon((d.n:gsub(" ", "-", 1)))
+            if IsMine(full) then Try(st, full) end
+        end
+    end
+    return best, who
+end
+
+local YOU_AS = { "Signed up as %s", "Tentative as %s", "Standby as %s", "%s can't come" }
+local YOU_DISC = { [101] = "Signed up (Discord)", [102] = "Tentative (Discord)", [103] = "Can't come (Discord)" }
+local function YouHex(e)
+    local st = You(e)
+    if st == 101 then return "4fd66b" end
+    return (STATUS[st or e.st] or STATUS[7])[2]
+end
+local function YouText(e)
+    local st, who = You(e)
+    if not st then return StatusText(e.st or 7) end
+    local text = STATUS[st][1]
+    if who ~= GH.Me() then
+        text = YOU_AS[STATUS[st][3]]:format(GH.Short(who):match("^%S+") or GH.Short(who))
+    elseif YOU_DISC[st] then
+        text = YOU_DISC[st]
+    end
+    return "|cff" .. YouHex(e) .. text .. "|r"
 end
 
 local function H12(h, m)
@@ -251,6 +336,10 @@ local function Rescan()
     state.locked = not ok
     if ok then
         state.events = list
+        local me = GH.Me()
+        for _, e in ipairs(list) do
+            if me and e.ct == "GUILD_EVENT" then SaveYou(e.key, me, e.st) end
+        end
         if state.added then Added() end
     end
 end
@@ -338,15 +427,9 @@ function Added()
     end
 end
 
--- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
-local DSTATUS = { going = 101, tentative = 102, out = 103 }
-local function DiscordFor(key)
-    local all = _G.CysGuildHall_DiscordSignups
-    return type(all) == "table" and key and type(all[key]) == "table" and all[key] or nil
-end
-
 local function ReadInvites(e)
     local list = {}
+    local yours = {}
     local dc, seen = DiscordFor(e and e.key), {}
     local byName = {}
     for _, s in ipairs(dc or {}) do if s.n then byName[s.n:lower()] = s end end
@@ -355,12 +438,22 @@ local function ReadInvites(e)
         if inv and inv.name then
             local s = STATUS[inv.inviteStatus]
             local full = GH.Canon(inv.name) or inv.name
+            if e and IsMine(full) then
+                yours[full] = true
+                SaveYou(e.key, full, inv.inviteStatus)
+            end
             local role = e and RoleOf(e.key, full)
             local d = byName[Who(inv.name):lower()]
             if d then seen[d] = true end
             if not role and d then role = NormRole(d.r) end
             list[#list + 1] = { name = inv.name, full = full, lvl = inv.level, class = inv.classFilename, st = inv.inviteStatus,
                 b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 6 }
+        end
+    end
+    -- a character of yours that is no longer on the list took itself off
+    if e and next(list) and GH.db.calYou and GH.db.calYou[e.key] then
+        for full in pairs(GH.db.calYou[e.key]) do
+            if not yours[full] and full ~= GH.Me() then SaveYou(e.key, full, nil) end
         end
     end
     -- Discord sign-ups not in the game's list (yet)
@@ -560,14 +653,19 @@ local function Buttons(e, y)
     d.roleDrop:Refresh()
     d.roleDrop:Show()
     local prev, plain = d.roleDrop, 0
+    -- already in on another character: signing this one up too is no longer the main thing to do
+    local _, who = You(e)
+    local other = who and not ANSWERED[st] and GH.Short(who):match("^%S+") or nil
     for _, a in ipairs(set) do
         local label, fn = a[1], a[2]
         local b
-        if label == "Sign up" or label == "Accept" then
+        local go = label == "Sign up" or label == "Accept"
+        if go and not other then
             b = d.main
         else
             plain = plain + 1
             b = d.acts[plain]
+            b.tip = go and other and ("You already answered as " .. other .. ". This signs up the character you're on as well.") or nil
         end
         b:SetLabel(label)
         local yes = label == "Sign up" or label == "Tentative" or label == "Accept"
@@ -684,7 +782,7 @@ end
 
 local function StatusColor(e)
     if e.ct == "GUILD_ANNOUNCEMENT" then return 0.61, 0.77, 1 end
-    local hex = (STATUS[e.st] or STATUS[7])[2]
+    local hex = YouHex(e)
     return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
 end
 
@@ -950,7 +1048,7 @@ local function PaintDetail(e)
     end
     local announce = e.ct == "GUILD_ANNOUNCEMENT"
     d.title:SetText(e.title)
-    d.you:SetText(announce and "" or StatusText(e.st))
+    d.you:SetText(announce and "" or YouText(e))
     d.when:SetText((announce and "Announcement" or (TYPES[e.type] or "Event")) .. "  -  " .. WhenText(e.t)
         .. "  |cffb3a78c(" .. (e.past and "started" or "realm time") .. ")|r")
     local info = state.info
@@ -1186,7 +1284,7 @@ GH.On("PLAYER_REGEN_ENABLED", function() if state.locked then UI.PaintSoon(true)
 -- Reminder: a pop-up 15 minutes before an event you said yes / maybe to
 --------------------------------------------------------------------------------
 local REMIND_MIN = 15
-local YES = { [1] = true, [3] = true, [5] = true, [6] = true, [8] = true }
+local YES = { [1] = true, [3] = true, [5] = true, [6] = true, [8] = true, [101] = true, [102] = true }
 local reminded = {}
 local function CheckReminders()
     if not GH.db or not GH.db.settings.calRemind or InCombatLockdown() or not IsInGuild() then return end
@@ -1196,7 +1294,7 @@ local function CheckReminders()
     local now = C_DateAndTime.GetCurrentCalendarTime()
     local nowT = time({ year = now.year, month = now.month, day = now.monthDay, hour = now.hour, min = now.minute })
     for _, e in ipairs(state.events) do
-        if YES[e.st] and not reminded[e.key] and e.ct == "GUILD_EVENT" then
+        if YES[You(e) or 7] and not reminded[e.key] and e.ct == "GUILD_EVENT" then
             local t = time({ year = e.t.year, month = e.t.month, day = e.t.monthDay, hour = e.t.hour, min = e.t.minute })
             local mins = (t - nowT) / 60
             if mins >= 0 and mins <= REMIND_MIN then
@@ -1270,7 +1368,7 @@ end
 --------------------------------------------------------------------------------
 -- For the Home page: the next raid (else the next event) and its role counts
 --------------------------------------------------------------------------------
-UI.SetRoleIcon, UI.WhenText, UI.StatusText = SetRoleIcon, WhenText, StatusText
+UI.SetRoleIcon, UI.WhenText, UI.YouText = SetRoleIcon, WhenText, YouText
 UI.ICONS = ICONS
 
 -- returns the event, its role counts (nil until read) and whether the calendar is locked
@@ -1299,7 +1397,7 @@ end
 
 -- what the sign-up button should offer: true while you have not answered
 function UI.NeedsAnswer(e)
-    return e and (e.st == 7 or e.st == nil or e.st == 0) and true or false
+    return e and not You(e) and true or false
 end
 
 GH.On("PLAYER_LOGIN", function()
@@ -1414,7 +1512,7 @@ local function BuildCell(parent)
             GameTooltip:SetOwner(s, "ANCHOR_TOP")
             GameTooltip:SetText(e.title, 1, 1, 1)
             GameTooltip:AddLine(WhenText(e.t), 0.84, 0.77, 0.62)
-            if e.ct ~= "GUILD_ANNOUNCEMENT" then GameTooltip:AddLine(StatusText(e.st)) end
+            if e.ct ~= "GUILD_ANNOUNCEMENT" then GameTooltip:AddLine(YouText(e)) end
             if #c.list > CHIPS then GameTooltip:AddLine("Mouse wheel: more events this day.", 0.84, 0.77, 0.62) end
             GameTooltip:Show()
         end)
@@ -1672,7 +1770,17 @@ function UI.Build(frame)
     Tip(d.roleDrop, "Your role for this event", "Flex: you play what the raid needs (heal or DPS, for example). Guildmates who run Cys's Guild Hall see it.")
     d.main = S.Primary(S.Button(body, 84, 26, "Sign up"))
     d.acts = {}
-    for i = 1, 3 do d.acts[i] = S.Button(body, 80, 26, "") end
+    for i = 1, 3 do
+        local b = S.Button(body, 80, 26, "")
+        b:HookScript("OnEnter", function(s)
+            if not s.tip then return end
+            GameTooltip:SetOwner(s, "ANCHOR_TOP")
+            GameTooltip:SetText(s.tip, 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        d.acts[i] = b
+    end
 
     -- who is coming
     d.whoHead = Label(body, "Who is coming")

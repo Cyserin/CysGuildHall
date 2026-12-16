@@ -11,6 +11,20 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.8.0",
+        improved = {
+            "New Bank page: items sit under headers by type that you can open and close, and the right side opens on a summary of the gold, how full each tab is, and what changed recently.",
+            "New Members page: a simple list of names, and a card with each player's rank, notes and professions. Alts are one line each; click one to see its professions.",
+            "Signed up on another character or on the Discord post? Raids and Home now say so (Signed up as ...), and the raid shows green on the calendar.",
+            "Members: list Everyone, Online now or Run Guild Hall. Officer tools are in the dropdown at the top of the page.",
+            "The bank log scrolls, so you can read all of it.",
+        },
+        fixed = {
+            "Members: a player with a lot of alts no longer runs off the bottom of the card.",
+            "Bank: searching now finds items under a closed header.",
+            "Cancel on your own craft request is an ordinary button now, not the big gold one.",
+        },
+    },
     { version = "1.7.1",
         fixed = {
             "Raids: names in Who is coming are no longer cut off. Columns show first names; hover one for the full name.",

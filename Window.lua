@@ -864,11 +864,12 @@ end
 -- state.tab is the view, GROUP says which tab it lives on.
 --------------------------------------------------------------------------------
 local GROUP = { home = "home", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
-    cal = "raids", prep = "raids", bank = "bank", roster = "members", options = "options" }
+    cal = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", options = "options" }
 local PAGES = { craft = "Crafting", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
 local VIEWS = {
     craft = { { "craft", "Items we can make" }, { "crafters", "Crafters" }, { "requests", "Requests" }, { "gaps", "Recipes nobody has" } },
     raids = { { "cal", "Calendar" }, { "prep", "Raid prep" } },
+    members = { { "roster", "Members" }, { "officer", "Officer tools" } },   -- officers only
 }
 local ABOUT = {
     craft = "Pick an item to see who can make it, then ask for it.",
@@ -879,6 +880,7 @@ local ABOUT = {
     prep = "What the raid needs. Claim a part, then hand it in.",
     bank = "What the guild bank held the last time someone looked.",
     roster = "Pick a name for their professions and alts.",
+    officer = "Who is due for a promotion, and who has been away.",
     options = "How Guild Hall works for you.",
 }
 
@@ -1004,7 +1006,7 @@ local function Rebuild()
     elseif state.tab == "cal" then
         -- and the calendar panel
         if GH.CalPanel then GH.CalPanel.Paint() end
-    elseif state.tab == "roster" then
+    elseif state.tab == "roster" or state.tab == "officer" then
         if GH.RosterPanel then GH.RosterPanel.Paint() end
     elseif state.tab == "bank" then
         if GH.BankPanel then GH.BankPanel.Paint() end
@@ -1259,7 +1261,7 @@ local function PaintTabs()
     frame.page:SetText(PAGES[page] or "")
     frame.about:SetText(ABOUT[state.tab] or "")
     frame.about:ClearAllPoints()
-    if VIEWS[page] then
+    if VIEWS[page] and (page ~= "members" or state.tab == "officer" or (GH.RosterPanel and GH.RosterPanel.CanOfficer())) then
         frame.show:Show()
         frame.show:Refresh()
         frame.about:SetPoint("LEFT", frame.show, "RIGHT", 14, 0)
@@ -1413,6 +1415,10 @@ end
 local function SetButton(b, act)
     if act then
         b:Show()
+        -- calling something off is never the gold button
+        if b.gold then
+            if act[1] == "Cancel" then S.Plain(b) else S.Primary(b) end
+        end
         b:SetLabel(act[1])
         b:SetWidth(math.max(70, b.label:GetStringWidth() + 20))
         b.act = act[2]
@@ -1743,7 +1749,10 @@ function SetTab(tab)
     if frame.altsPanel then frame.altsPanel:Hide() end
     if frame.prep then frame.prep:SetShown(tab == "prep") end
     if frame.cal then frame.cal:SetShown(tab == "cal") end
-    if frame.roster then frame.roster:SetShown(tab == "roster") end
+    if frame.roster then
+        if GROUP[tab] == "members" then GH.RosterPanel.SetView(tab == "officer" and "off" or "members") end
+        frame.roster:SetShown(GROUP[tab] == "members")
+    end
     if frame.gbank then frame.gbank:SetShown(tab == "bank") end
     frame.srcBtn:SetShown(tab == "gaps")
     frame.lvlBtn:SetShown(tab == "craft")
@@ -2987,6 +2996,7 @@ local function Build()
     strip:SetHeight(24)
     S.Tex(strip, "BACKGROUND", T.line):SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 8)
     d.btnA = S.Primary(S.Button(strip, 80, 22, ""))
+    d.btnA.gold = true
     d.btnA:SetPoint("RIGHT")
     d.btnB = S.Button(strip, 80, 22, "")
     d.btnB:SetPoint("RIGHT", d.btnA, "LEFT", -6, 0)

@@ -254,7 +254,7 @@ local function PaintRaid()
     local needs = Cal.NeedsAnswer(e)
     r.btn:SetShown(needs)
     r.open:SetShown(not needs)
-    r.you:SetText(needs and "" or Cal.StatusText(e.st))
+    r.you:SetText(needs and "" or Cal.YouText(e))
     Cal.ReadRoles(e)
 end
 

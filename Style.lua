@@ -255,6 +255,16 @@ function S.Primary(b)
     return b
 end
 
+-- Back to an ordinary button (a spot that is sometimes the main button, sometimes not)
+function S.Plain(b)
+    local T = S.T()
+    b.bg:SetColorTexture(T.button[1], T.button[2], T.button[3], T.button[4])
+    b.hover:SetColorTexture(T.brand[1], T.brand[2], T.brand[3], 0.09)
+    b.label:SetTextColor(T.text[1], T.text[2], T.text[3])
+    b.label:SetShadowColor(0, 0, 0, 1)
+    return b
+end
+
 -- Small square button with a picture (the Options gear)
 function S.IconButton(parent, size, texture)
     local T = S.T()

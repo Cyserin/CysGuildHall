@@ -2,6 +2,23 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.8.0
+- **New Bank page**, laid out like Crafting:
+  - Items sit under a header per type (Consumable, Recipe, Trade Goods...) with their count. Click a header to open or close it; it stays that way. A dropdown switches to By tab, A-Z or Most first.
+  - The right side opens on the **summary**: gold, every tab with how full it is and who read it last, and what changed recently. Click a tab there to list only that tab.
+  - Pick an item to see which tabs it's in, who can craft it, and **Request this craft**. **Bank summary** takes you back.
+  - Recipes someone in the guild could still learn say **Learnable**, or **Unlearned** when nobody has the profession.
+  - The bank log scrolls, so you can read all of it.
+  - Refresh only shows while you're at the guild bank.
+- **New Members page**:
+  - The list is just the name, level, and where they are or when they were last on.
+  - The card on the right has their rank, notes and professions. **Alts are one line each** with their profession icons; click one to see its skills. It scrolls, so a player with a lot of alts no longer runs off the bottom.
+  - Pick who to list: Everyone, Online now or Run Guild Hall.
+  - Officer tools moved to the dropdown at the top of the page.
+- Raids and Home: if you're signed up **on another of your characters, or on the Discord post**, it now says so ("Signed up as Cys") and the calendar shows the raid in green, whichever character you're on. The 15-minute reminder works for those too.
+- Fixed: Cancel on your own craft request was the big gold button. It's an ordinary button now.
+- Fixed: searching the bank didn't find items under a closed header.
+
 ## 1.7.1
 - Raids: names in **Who is coming** are no longer cut off. The columns show first names ("Cys V." when two people share one); hover a name for the full name.
 - Fixed: a gap between a long event title and its time on the calendar.

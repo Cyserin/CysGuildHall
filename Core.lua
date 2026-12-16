@@ -895,11 +895,9 @@ SlashCmdList.CYSGUILDHALL = function(msg)
     elseif msg == "alts" or msg == "main" then
         if GH.Window then GH.Window.OpenAlts() end
     elseif msg == "roster" or msg == "members" then
-        if GH.RosterPanel then GH.RosterPanel.SetView("members") end
         if GH.Window then GH.Window.Open(nil, "roster") end
     elseif msg == "officer" or msg == "officers" then
-        if GH.RosterPanel then GH.RosterPanel.SetView("off") end
-        if GH.Window then GH.Window.Open(nil, "roster") end
+        if GH.Window then GH.Window.Open(nil, "officer") end
     elseif msg == "minimap" then
         GH.db.settings.minimapHide = not GH.db.settings.minimapHide
         if GH.UpdateMinimapButton then GH.UpdateMinimapButton() end
