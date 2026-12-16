@@ -740,6 +740,8 @@ local function PaintCell(c, sel)
             chip.text:SetWordWrap(roomy)
             chip.text:SetHeight(roomy and 0 or h - 1)   -- 0 = as tall as the title
             chip.text:SetText(e.title)
+            -- a longer title is cut at two lines: keep the time right under them
+            if roomy and chip.text:GetStringHeight() > 26 then chip.text:SetHeight(24) end
             chip.time:SetText(roomy and Short12(e.t) or "")
             chip:SetAlpha(e.over and 0.5 or 1)
             chip:Show()
@@ -804,6 +806,22 @@ local function NameColor(p)
     return 0.88, 0.88, 0.88
 end
 
+-- first names fit the columns; two people sharing one get their last initial ("Cys V.").
+-- Hovering shows the full name.
+local function FirstNames(list)
+    local seen, out = {}, {}
+    for _, p in ipairs(list) do
+        local first = Who(p.name):match("^%S+") or "?"
+        seen[first] = (seen[first] or 0) + 1
+    end
+    for _, p in ipairs(list) do
+        local first, last = Who(p.name):match("^(%S+)%s*(%S*)")
+        first = first or "?"
+        out[p] = (seen[first] > 1 and last and last ~= "") and (first .. " " .. last:sub(1, 1) .. ".") or first
+    end
+    return out
+end
+
 -- who is coming, from y down: totals, classes, a column per role, then one line per other group
 local function PaintWho(y, bottom)
     local d = panel.detail
@@ -818,6 +836,7 @@ local function PaintWho(y, bottom)
         d.whoMore:SetText("")
         return
     end
+    local short = FirstNames(list)
     local n = { 0, 0, 0, 0, 0 }
     local discord = 0
     local classes, order, classWho = {}, {}, {}
@@ -878,7 +897,7 @@ local function PaintWho(y, bottom)
         local names = {}
         for k, p in ipairs(g[2]) do
             local r, gr, b = NameColor(p)
-            names[k] = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(gr * 255 + 0.5), math.floor(b * 255 + 0.5), Who(p.name))
+            names[k] = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(gr * 255 + 0.5), math.floor(b * 255 + 0.5), short[p])
         end
         l.text:SetText(("%s |cffd6c49e%d|r   %s"):format(g[1], #g[2], table.concat(names, ", ")))
         l:Show()
@@ -910,7 +929,7 @@ local function PaintWho(y, bottom)
                 r.data = p
                 if p then
                     SetClassIcon(r.cls, p.class)
-                    r.name:SetText(Who(p.name))
+                    r.name:SetText(short[p])
                     r.name:SetTextColor(NameColor(p))
                 end
                 r:SetShown(p ~= nil)

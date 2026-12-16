@@ -2,6 +2,10 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.7.1
+- Raids: names in **Who is coming** are no longer cut off. The columns show first names ("Cys V." when two people share one); hover a name for the full name.
+- Fixed: a gap between a long event title and its time on the calendar.
+
 ## 1.7.0
 - **New Crafting page**: pick a profession and its items are right there under folding categories (Plate Chest, Two-Handed Axes...), with the first one already open on the right. Click a category to open or close it, and the line at the top of the list to go back. Profession and Type are dropdowns at the top too. **Up to my level** in the search box leaves only what you can use, best first, in every category. Rows are bigger, with one fact each: how many people can make it, and a green dot when one of them is online.
 - **Specializations**: Guild Hall now knows who is an Armorsmith, Weaponsmith, Axesmith, Hammersmith, Swordsmith, Gnomish or Goblin engineer, or Dragonscale, Elemental or Tribal leatherworker.

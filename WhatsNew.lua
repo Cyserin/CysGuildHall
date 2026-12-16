@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.7.1",
+        fixed = {
+            "Raids: names in Who is coming are no longer cut off. Columns show first names; hover one for the full name.",
+            "Raids: no more gap between a long event title and its time on the calendar.",
+        },
+    },
     { version = "1.7.0",
         added = {
             "Specializations: see who is an Armorsmith, Weaponsmith, Gnomish engineer, Dragonscale leatherworker and so on, in blue next to their name. Items only one of them can make say so.",
