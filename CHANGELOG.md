@@ -15,6 +15,11 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
   - The card on the right has their rank, notes and professions. **Alts are one line each** with their profession icons; click one to see its skills. It scrolls, so a player with a lot of alts no longer runs off the bottom.
   - Pick who to list: Everyone, Online now or Run Guild Hall.
   - Officer tools moved to the dropdown at the top of the page.
+- **New Raid prep page** (Raids > Show):
+  - Targets sit under the day they're due, with that day's raid beside it. Overdue is on top, Finished folds away at the bottom. Search finds materials too, and a dropdown shows only what **still needs help** or only **your parts**.
+  - The right side shows the progress, then **what it takes**: the item and every material, each with how much is still open. Click one to see who's on it. Long lists scroll.
+  - **Your part** is always at the bottom: type how many you'll make or gather and click **Claim**. It says what you have, what the guild bank has and who to send it to. After that it's one button, **All handed in**, or **Drop claim** if you can't do it after all.
+  - Officers: **New target** and **Edit** open a form on the right. It shows the item it found before you add it, and the due dates show your guild's raids beside their day.
 - Raids and Home: if you're signed up **on another of your characters, or on the Discord post**, it now says so ("Signed up as Cys") and the calendar shows the raid in green, whichever character you're on. The 15-minute reminder works for those too.
 - Fixed: Cancel on your own craft request was the big gold button. It's an ordinary button now.
 - Fixed: searching the bank didn't find items under a closed header.

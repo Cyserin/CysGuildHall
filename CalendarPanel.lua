@@ -334,6 +334,7 @@ local Added
 local function Rescan()
     local ok, list = pcall(Scan)
     state.locked = not ok
+    state.read = true
     if ok then
         state.events = list
         local me = GH.Me()
@@ -1170,6 +1171,21 @@ function UI.PrepFor(e)
         end
     end
     return out
+end
+
+-- the guild raid (else any guild event) on a Raid Prep due day: its title, nil when none
+function UI.RaidOn(du)
+    if not du or du <= 0 then return nil end
+    if not state.read and not (CalendarFrame and CalendarFrame:IsShown()) then Rescan() end
+    local d = date("*t", du - 60)
+    local title
+    for _, e in ipairs(state.events) do
+        if e.ct == "GUILD_EVENT" and d.year == e.t.year and d.month == e.t.month and d.day == e.t.monthDay then
+            if e.type == 0 then return e.title end
+            title = title or e.title
+        end
+    end
+    return title
 end
 
 -- open the tab on one event (reminder pop-up)

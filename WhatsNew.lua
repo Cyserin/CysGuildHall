@@ -15,6 +15,8 @@ WN.ENTRIES = {
         improved = {
             "New Bank page: items sit under headers by type that you can open and close, and the right side opens on a summary of the gold, how full each tab is, and what changed recently.",
             "New Members page: a simple list of names, and a card with each player's rank, notes and professions. Alts are one line each; click one to see its professions.",
+            "New Raid prep page: targets sit under the day they're due, every material shows how much is still open, and your own part is always at the bottom with one button to claim it or hand it in.",
+            "Raid prep for officers: New target and Edit open a form that shows the item it found, and the due dates show your raids beside their day.",
             "Signed up on another character or on the Discord post? Raids and Home now say so (Signed up as ...), and the raid shows green on the calendar.",
             "Members: list Everyone, Online now or Run Guild Hall. Officer tools are in the dropdown at the top of the page.",
             "The bank log scrolls, so you can read all of it.",
