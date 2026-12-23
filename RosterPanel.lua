@@ -217,10 +217,30 @@ local function RankName(idx)
     return idx and ("Rank " .. (idx + 1)) or "?"
 end
 
+-- Rules and the "skip" setting hold rank positions. When the ranks are put in another order in Guild
+-- Settings, follow them by name, so a rule never promotes to the wrong rank.
+local function FollowRanks(o)
+    local at, name = {}, {}
+    for _, r in ipairs(GH.RankNames()) do
+        name[r[1]] = r[2]
+        at[r[2]] = at[r[2]] == nil and r[1] or false -- two ranks with one name: can't tell
+    end
+    local function Follow(t, key, saved)
+        local idx = t[key]
+        if not idx or idx < 0 then t[saved] = nil; return end
+        if t[saved] and name[idx] ~= t[saved] and at[t[saved]] then t[key] = at[t[saved]]
+        elseif name[idx] then t[saved] = name[idx] end
+    end
+    for _, r in ipairs(o.rules) do Follow(r, "from", "fromN"); Follow(r, "to", "toN") end
+    for _, m in pairs(o.mid or {}) do Follow(m, "to", "toN") end
+    Follow(o, "skip", "skipN")
+end
+
 -- members a rule moves up, A-Z
 local function Due()
     local o, out = Off(), {}
     if not o then return out end
+    FollowRanks(o)
     local my = MyRank()
     for full, e in pairs(GH.roster) do
         if e.rank and e.level and full ~= GH.Me() then
@@ -228,6 +248,9 @@ local function Due()
             for _, r in ipairs(o.rules) do
                 if r.lvl and r.from and r.to and r.to < r.from and e.rank == r.from and e.level >= r.lvl then to = r.to; break end
             end
+            -- promoted over several ranks and still on one in between (GuildActions.lua)
+            local mid = not to and o.mid and o.mid[full]
+            if mid and GetServerTime() - mid.t < 86400 and e.rank > mid.to then to = mid.to end
             -- the game only promotes to ranks below your own
             if to and (not my or to > my) then out[#out + 1] = { full = full, e = e, to = to } end
         end
@@ -242,6 +265,7 @@ end
 local function Idle(withKept)
     local o, out = Off(), {}
     if not o then return out end
+    FollowRanks(o)
     local limit, my = (o.days or 30) * 24, MyRank()
     for _, p in ipairs(Build(true)) do
         local known = p.lastH ~= nil
@@ -300,6 +324,7 @@ local function PaintOfficer()
     end
     f.none:Hide(); f.L:Show(); f.R:Show()
     local canP, canR = CanPromote(), CanRemove()
+    FollowRanks(o)
 
     -- rules
     local L = f.L
@@ -933,14 +958,14 @@ function UI.Build(frame)
             return out
         end, function() return R() and R().lvl end, function(v) if R() then R().lvl = v; Paint() end end)
         row.lvl:SetPoint("LEFT")
-        row.from = S.Dropdown(row, 92, 22, RankItems, function() return R() and R().from end, function(v) if R() then R().from = v; Paint() end end)
+        row.from = S.Dropdown(row, 92, 22, RankItems, function() return R() and R().from end, function(v) if R() then R().from, R().fromN = v, nil; Paint() end end)
         row.from.placeholder = "From rank"
         row.from:SetPoint("LEFT", row.lvl, "RIGHT", 4, 0)
         local arrow = S.Text(row, 12, T.accent, "CENTER")
         arrow:SetPoint("LEFT", row.from, "RIGHT", 0, 0)
         arrow:SetWidth(14)
         arrow:SetText(">")
-        row.to = S.Dropdown(row, 92, 22, RankItems, function() return R() and R().to end, function(v) if R() then R().to = v; Paint() end end)
+        row.to = S.Dropdown(row, 92, 22, RankItems, function() return R() and R().to end, function(v) if R() then R().to, R().toN = v, nil; Paint() end end)
         row.to.placeholder = "To rank"
         row.to:SetPoint("LEFT", arrow, "RIGHT", 0, 0)
         local del = S.Close(row)
@@ -1012,7 +1037,7 @@ function UI.Build(frame)
             if r[1] > 0 then out[#out + 1] = { r[1], "Skip " .. r[2] .. " and up" } end
         end
         return out
-    end, function() return Off() and (Off().skip or -1) end, function(v) if Off() then Off().skip = v; state.idleOff = 0; Paint() end end)
+    end, function() return Off() and (Off().skip or -1) end, function(v) if Off() then Off().skip, Off().skipN = v, nil; state.idleOff = 0; Paint() end end)
     R.skip:SetPoint("LEFT", R.days, "RIGHT", 6, 0)
     R.notice = S.Check(R, "Tell me at login", function() return Off() and Off().notice end, function(v) if Off() then Off().notice = v end end)
     R.notice:SetPoint("TOPLEFT", 10, -58)

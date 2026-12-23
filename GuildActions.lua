@@ -14,7 +14,7 @@ local A = {}
 GH.Actions = A
 
 local ROWS, ROW_H, W, KEY = 12, 24, 420, "CTRL-SHIFT-K"
-local MACRO_MAX, WAIT, PAUSE = 255, 25, 1
+local MACRO_MAX, WAIT, PAUSE, SETTLE = 255, 25, 1, 13
 local SOFT = { 0.84, 0.77, 0.62, 1 }
 local win
 local state = { items = {}, off = 0 }
@@ -54,7 +54,9 @@ local function Status(it, fits)
         if e.rank <= it.to then return "done" end
     end
     if it.sent then
-        if not Remove() and e.rank ~= it.sentRank then it.sent, it.failed, it.step = nil, nil, true -- one rank up, more to go
+        -- up, but not all the way: only trust that once the roster has been asked again, or the next
+        -- press could move them one rank too far
+        if not Remove() and e.rank ~= it.sentRank and GetTime() - it.sent >= SETTLE then it.sent, it.failed, it.step = nil, nil, true
         elseif GetTime() - it.sent < WAIT then return "sent"
         else it.sent, it.failed, it.on = nil, true, false end
     end
@@ -69,7 +71,10 @@ local function Batch()
     local lines, names, size = {}, {}, 0
     for _, it in ipairs(state.items) do
         if it.status == "todo" then
-            local line = (Remove() and "/gremove " or "/gpromote ") .. GH.roster[it.full].raw
+            local e = GH.roster[it.full]
+            local line = (Remove() and "/gremove " or "/gpromote ") .. e.raw
+            -- /gpromote goes up one rank at a time: one line for every rank on the way
+            if not Remove() then line = line .. ("\n" .. line):rep(e.rank - it.to - 1) end
             if size + #line + 1 > MACRO_MAX then break end
             size = size + #line + 1
             lines[#lines + 1], names[#names + 1] = line, it
@@ -119,7 +124,7 @@ local function Paint()
             r.info:SetText(Remove() and (e.rankName or "") or ((e.rankName or "?") .. " |cffe8b54a>|r " .. (it.toName or "?")))
             r.right:SetText(s == "done" and (Remove() and "|cff58d873Removed|r" or "|cff58d873Promoted|r")
                 or s == "gone" and (Remove() and "|cffb3a78cActive again|r" or "|cffb3a78cNo longer due|r")
-                or SAY[s] or it.last or "")
+                or SAY[s] or it.last or not Remove() and e.rank - it.to > 1 and ("%d ranks up"):format(e.rank - it.to) or "")
         end
     end
     win.sb:Update(state.off, max, ROWS, math.max(1, #items))
@@ -235,6 +240,9 @@ local function Build()
             GameTooltip:SetText(GH.Short(it.full), 1, 1, 1)
             GameTooltip:AddLine(("Level %d  -  %s"):format(e.level or 0, e.rankName or "?"), 0.84, 0.77, 0.62)
             if it.main then GameTooltip:AddLine("Alt of " .. GH.Short(it.main), 0.84, 0.77, 0.62) end
+            if not Remove() and e.rank - it.to > 1 then
+                GameTooltip:AddLine(("The game goes one rank at a time, so guild chat shows %d promotions."):format(e.rank - it.to), 0.84, 0.77, 0.62, true)
+            end
             if (e.note or "") ~= "" then GameTooltip:AddLine("Note: " .. e.note, 1, 1, 1, true) end
             if (e.onote or "") ~= "" then GameTooltip:AddLine("Officer note: " .. e.onote, 1, 1, 1, true) end
             local p = GH.History and GH.History.Person(it.full)
@@ -285,8 +293,17 @@ local function Build()
         state.sending = nil
         if not names then return end
         state.last = GetTime()
-        for _, it in ipairs(names) do it.sent, it.sentRank, it.failed = GetTime(), GH.roster[it.full].rank, nil end
+        local o = Officer()
+        for _, it in ipairs(names) do
+            it.sent, it.sentRank, it.failed = GetTime(), GH.roster[it.full].rank, nil
+            if not Remove() and it.sentRank - it.to > 1 then
+                -- if they get stuck on a rank in between, they stay on the list (a day long)
+                o.mid = o.mid or {}
+                o.mid[it.full] = { to = it.to, t = GetServerTime() }
+            end
+        end
         for _, t in ipairs({ 2, 12 }) do C_Timer.After(t, AskRoster) end
+        C_Timer.After(SETTLE + 0.5, Paint)
         C_Timer.After(WAIT + 0.5, Paint)
         Paint()
     end)

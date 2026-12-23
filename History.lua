@@ -204,7 +204,8 @@ function H.Scan()
                 GH.Print("|cffff6060" .. GH.Short(full) .. " joined, and is on the do not invite list|r" .. ((p.ban.why or "") ~= "" and (": " .. p.ban.why) or ".") .. "  /guildhall history")
             end
         else
-            if old.r and s.r and old.r ~= s.r then
+            -- (same rank name, other position: the ranks were put in another order, nobody was promoted)
+            if old.r and s.r and old.r ~= s.r and old.rn ~= s.rn then
                 Log(h, s.r < old.r and "up" or "down", full, s.c, old.rn, s.rn, since)
                 local p = H.Person(full, true)
                 p.ranks = p.ranks or {}

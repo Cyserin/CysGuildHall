@@ -28,6 +28,7 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - **Promote or remove a whole list at once** (Members > Show > Officer tools, `/guildhall promote`, `/guildhall kick`).
   - **Promote all** takes everyone your rules say should move up, for example Initiate to Member from level 25. **Remove all** takes everyone away for the days you set, on their main and every alt.
   - You see the list first and can click names to skip them. Then press the gold button or **Ctrl+Shift+K**. The game wants a real press, and one press fits about seven names; the gold rows show who goes next. The key only works while the window is open.
+  - The game promotes one rank at a time, so a rule that skips a rank (Initiate, Alt, Member) sends one promotion for every rank on the way. Keep the two ranks next to each other in Guild Settings for a single one. Rules follow a rank when you move it.
   - Everyone is checked again at each press, so someone who just came back online is left alone. A name says Removed or Promoted once the guild roster shows it, or Didn't work when nothing changed.
   - Right-click a name on the Remove list to **always keep** that player, for example someone on a break.
   - Alts always count with their main for this, also with alt grouping off on the Members page. Ranks at or above your own are never listed.
