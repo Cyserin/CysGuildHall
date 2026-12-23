@@ -18,6 +18,19 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
   - Names typed in on Discord that nobody in the guild has are marked, never guessed. If someone gave a different answer on Discord than in the calendar, a **!** shows on their name.
 - **Tell the guild about new events**: one line in guild chat when an event lands on the guild calendar, whether you add it in Guild Hall or in the game's own calendar. With the switch on, officers also announce events from people without Guild Hall. Only one of you says it. Off until you turn it on, in the New event form or on Options.
 - Guildmates who run Guild Hall get a pop-up for a new event; click it to open the event.
+- **New History page for officers** (Members > Show > History, or `/guildhall history`).
+  - Who joined, left, was removed or came back, promotions, level-ups (every one, every 10, only 60 or none) and note changes, with the date and who did it when the game tells. It compares the roster with your last visit, so it also finds what happened while you were offline, and says so at login.
+  - **One card per person**: join date (you can correct it), ranks with their dates, a note for officers, and **Do not invite** with a reason. The member card on the Members page shows the join date and since when they have their rank.
+  - **Shared between officers** who run Guild Hall, over the officer channel: join dates you set, notes and the do not invite list. The log is your own.
+  - A warning when someone on the do not invite list joins. Cys's Guild Recruiter doesn't whisper them.
+  - **Copy its data** takes over what Guild Roster Manager saved: join dates, ranks, custom notes, bans, former members, alts and its log. Turn it on once, copy, then you can remove it. Copying twice changes nothing.
+  - **Export member list** as text for a spreadsheet.
+- **Promote or remove a whole list at once** (Members > Show > Officer tools, `/guildhall promote`, `/guildhall kick`).
+  - **Promote all** takes everyone your rules say should move up, for example Initiate to Member from level 25. **Remove all** takes everyone away for the days you set, on their main and every alt.
+  - You see the list first and can click names to skip them. Then press the gold button or **Ctrl+Shift+K**. The game wants a real press, and one press fits about seven names; the gold rows show who goes next. The key only works while the window is open.
+  - Everyone is checked again at each press, so someone who just came back online is left alone. A name says Removed or Promoted once the guild roster shows it, or Didn't work when nothing changed.
+  - Right-click a name on the Remove list to **always keep** that player, for example someone on a break.
+  - Alts always count with their main for this, also with alt grouping off on the Members page. Ranks at or above your own are never listed.
 - **Main's name in guild chat**: an alt's name shows who it belongs to, like "Bobalt (Bob)". Only you see it; there's a switch on Options.
 - Discord poster: it now saves the time of the last check, so Invite + groups can say how old the Discord sign-ups are. Close and start it again after updating.
 - New files: exit and restart the game after updating, a /reload is not enough.

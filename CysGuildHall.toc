@@ -26,6 +26,9 @@ CalendarPanel.lua
 GuildChat.lua
 RaidInvite.lua
 RosterPanel.lua
+History.lua
+HistoryPanel.lua
+GuildActions.lua
 BankPanel.lua
 CraftsPanel.lua
 HomePanel.lua

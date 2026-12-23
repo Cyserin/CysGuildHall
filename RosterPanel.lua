@@ -4,9 +4,8 @@
 -- level, and where they are or when they were last on. Right: the picked member's card:
 -- rank, notes, professions, then a line per alt that opens to its professions.
 -- Officer tools (Show dropdown on top): auto-promote rules (level X+ in rank A -> rank B, one
--- list) and inactive members (whole player offline N+ days). Forever blocks addons from
--- GuildPromote / GuildUninvite, so the buttons open Blizzard's guild window and say who
--- to click; the change itself is made there.
+-- list) and inactive members (whole player offline N+ days). The promoting and removing
+-- itself is in GuildActions.lua: the game wants a button press for it.
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -93,11 +92,11 @@ end
 --------------------------------------------------------------------------------
 -- Building the list: one line per player (main + alts) when alt grouping is on
 --------------------------------------------------------------------------------
-local function Build()
+local function Build(grouped)
     local players, byMain = {}, {}
-    local group = GH.db.settings.altGroup
+    local group = grouped or GH.db.settings.altGroup
     for full, e in pairs(GH.roster) do
-        local main = group and GH.MainOf(full)
+        local main = group and (grouped and GH.MainOfAny(full) or not grouped and GH.MainOf(full)) or nil
         if main and GH.roster[main] and main ~= full then
             local p = byMain[main]
             if not p then p = { alts = {} }; byMain[main] = p end
@@ -187,21 +186,12 @@ end
 
 --------------------------------------------------------------------------------
 -- Officer view: auto-promote rules + inactive members
--- Saved per guild in GH.Guild().off = { rules = { {lvl, from, to} }, days, skip, notice }
+-- Saved per guild in GH.Guild().off = { rules = { {lvl, from, to} }, days, skip, notice, keep = { [main] = true } }
 -- (rank indexes: 0 = Guild Master, higher = lower rank)
 --------------------------------------------------------------------------------
 local LEVELS = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 }
 local DAYS = { 7, 14, 21, 30, 45, 60, 90 }
 local MAX_RULES, DUE_ROWS, IDLE_ROWS = 5, 8, 14
-
--- Blizzard's guild window (offline members shown). Never touches GuildFrame's own
--- fields: that would taint its Rank dropdown and Remove button.
-local function OpenGuild()
-    if SetGuildRosterShowOffline then SetGuildRosterShowOffline(true) end
-    if GuildFrame and GuildFrame:IsShown() then return end
-    if ToggleGuildFrame then ToggleGuildFrame()
-    elseif ToggleFriendsFrame then ToggleFriendsFrame(3) end
-end
 
 local function Off()
     local g = GH.Guild()
@@ -247,16 +237,21 @@ local function Due()
     return out
 end
 
--- every character of players whose main and alts have all been offline N+ days
-local function Idle()
+-- every character of players whose main and alts have all been offline N+ days (alts always count with
+-- their main here, whatever the Members page shows). withKept: also the ones marked "always keep"
+local function Idle(withKept)
     local o, out = Off(), {}
     if not o then return out end
-    local limit = (o.days or 30) * 24
-    for _, p in ipairs(Build()) do
-        if not p.online and p.lastH and p.lastH >= limit then
+    local limit, my = (o.days or 30) * 24, MyRank()
+    for _, p in ipairs(Build(true)) do
+        local known = p.lastH ~= nil
+        for _, c in ipairs({ p.full, unpack(p.alts) }) do
+            if GH.roster[c] and not GH.roster[c].lastH then known = false end -- never guess how long someone is away
+        end
+        if not p.online and known and p.lastH >= limit and (withKept or not (o.keep and o.keep[p.full])) then
             for _, c in ipairs({ p.full, unpack(p.alts) }) do
                 local e = GH.roster[c]
-                if e and e.rank and e.rank ~= 0 and c ~= GH.Me() and not ((o.skip or -1) >= 0 and e.rank <= o.skip) then
+                if e and e.rank and e.rank ~= 0 and (not my or e.rank > my) and c ~= GH.Me() and not ((o.skip or -1) >= 0 and e.rank <= o.skip) then
                     out[#out + 1] = { full = c, e = e, main = c ~= p.full and p.full or nil, lastH = p.lastH, key = p.full }
                 end
             end
@@ -270,6 +265,8 @@ local function Idle()
     end)
     return out
 end
+
+UI.Due, UI.Idle, UI.RankName, UI.LastText = Due, Idle, RankName, LastText
 
 -- login notice for officers, once per session
 local told = false
@@ -335,6 +332,10 @@ local function PaintOfficer()
         or not canP and "|cffff6060Your rank can't promote members.|r"
         or maxOff > 0 and ("Scroll for " .. (#due - DUE_ROWS) .. " more.") or "")
 
+    L.all:SetShown(#due > 0)
+    L.all:SetLabel("Promote all " .. #due)
+    L.all:SetActive(canP)
+
     -- inactive
     local R = f.R
     R.days:Refresh(); R.skip:Refresh(); R.notice:Refresh()
@@ -354,6 +355,9 @@ local function PaintOfficer()
             row.btn:SetActive(canR)
         end
     end
+    R.all:SetShown(#idle > 0)
+    R.all:SetLabel("Remove all " .. #idle)
+    R.all:SetActive(canR)
     R.note:SetText(#idle == 0 and "Nobody has been away that long."
         or not canR and "|cffff6060Your rank can't remove members.|r"
         or maxOff > 0 and ("Scroll for " .. (#idle - IDLE_ROWS) .. " more.") or "")
@@ -388,6 +392,14 @@ local function CardLines(p)
     local e = p.e
     if e.note and e.note ~= "" then out[#out + 1] = { k = "note", name = "Note", text = e.note } end
     if e.onote and e.onote ~= "" then out[#out + 1] = { k = "note", name = "Officer note", text = e.onote } end
+    local H = GH.History
+    if H and H.Allowed() then
+        local h = H.Person(p.full) or {}
+        if h.j then out[#out + 1] = { k = "note", name = "Joined", text = H.Date(h.j) .. "  |cffb3a78c" .. H.Span(h.j) .. "|r" } end
+        if h.ranks and h.ranks[1] and h.ranks[1][1] == e.rankName then out[#out + 1] = { k = "note", name = "Rank since", text = H.Date(h.ranks[1][2]) } end
+        if h.note then out[#out + 1] = { k = "note", name = "History note", text = h.note } end
+        if h.ban then out[#out + 1] = { k = "note", name = "Do not invite", text = "|cffff6060" .. ((h.ban.why or "") ~= "" and h.ban.why or "Yes") .. "|r" } end
+    end
     out[#out + 1] = { k = "note", name = "Guild Hall", text = p.ver and (p.ver == "?" and "Yes" or "Version " .. p.ver) or "|cffb3a78cDoesn't run it|r" }
     out[#out + 1] = { k = "head", name = "Professions" }
     if ProfLines(out, p.full) == 0 then
@@ -513,6 +525,9 @@ local function PaintDetail(p)
     end
     d.whisper:SetShown(p.online and p.onChar ~= GH.Me() and true or false)
     d.whisper.who = p.onChar
+    d.hist:SetShown(GH.HistoryPanel ~= nil and GH.History.Allowed())
+    d.hist:ClearAllPoints()
+    if d.whisper:IsShown() then d.hist:SetPoint("RIGHT", d.whisper, "LEFT", -6, 0) else d.hist:SetPoint("TOPRIGHT", -12, -10) end
     -- officers: put a member who doesn't run the addon under a main
     local off = not p.ver and GH.IsOfficer()
     d.off:SetShown(off)
@@ -770,6 +785,10 @@ function UI.Build(frame)
         if s.who then ChatFrame_SendTell(GH.RosterName(s.who)) end
     end)
 
+    -- officers: join date, note and do not invite
+    d.hist = S.Button(body, 70, 22, "History")
+    d.hist:HookScript("OnClick", function() if state.sel then GH.HistoryPanel.Select(state.sel) end end)
+
     d.rows = {}
     for i = 1, 16 do
         local r = CreateFrame("Button", nil, body)
@@ -893,7 +912,7 @@ function UI.Build(frame)
     help:SetPoint("TOPLEFT", 10, -26)
     help:SetPoint("RIGHT", L, "RIGHT", -10, 0)
     help:SetWordWrap(true)
-    help:SetText("Who your rules say should move up. Find opens the guild window: click the name there and set the Rank.")
+    help:SetText("Who your rules say should move up. You see the list first, then one button (or Ctrl+Shift+K) promotes them.")
     L.noRules = S.Text(L, 11, SOFT)
     L.noRules:SetPoint("TOPLEFT", 110, -60)
     L.noRules:SetText("No rules yet.")
@@ -945,6 +964,9 @@ function UI.Build(frame)
     local dueTop = -56 - MAX_RULES * 26 - 6
     L.dueHead = S.Text(L, 12, T.accent)
     L.dueHead:SetPoint("TOPLEFT", 10, dueTop)
+    L.all = S.Primary(S.Button(L, 110, 20, ""))
+    L.all:SetPoint("TOPRIGHT", -8, dueTop + 4)
+    L.all:SetScript("OnClick", function() GH.Actions.Open("promote") end)
     L.due = {}
     for i = 1, DUE_ROWS do
         local row = CreateFrame("Frame", nil, L)
@@ -960,16 +982,11 @@ function UI.Build(frame)
         row.lvl:SetWidth(20)
         row.rank = S.Text(row, 11, SOFT)
         row.rank:SetPoint("LEFT", 132, 0)
-        row.rank:SetPoint("RIGHT", row, "RIGHT", -54, 0)
+        row.rank:SetPoint("RIGHT", row, "RIGHT", -60, 0)
         row.rank:SetWordWrap(false)
-        row.btn = S.Button(row, 48, 20, "Find")
+        row.btn = S.Button(row, 54, 20, "Promote")
         row.btn:SetPoint("RIGHT")
-        row.btn:SetScript("OnClick", function()
-            local dd = row.data
-            if not dd then return end
-            OpenGuild()
-            GH.Print(("promote: click |cffffffff%s|r in the guild window and set Rank to |cffffffff%s|r."):format(GH.Short(dd.full), RankName(dd.to)))
-        end)
+        row.btn:SetScript("OnClick", function() if row.data then GH.Actions.Open("promote", row.data.full) end end)
         L.due[i] = row
     end
     L.dueNote = S.Text(L, 10, T.dim)
@@ -999,6 +1016,9 @@ function UI.Build(frame)
     R.skip:SetPoint("LEFT", R.days, "RIGHT", 6, 0)
     R.notice = S.Check(R, "Tell me at login", function() return Off() and Off().notice end, function(v) if Off() then Off().notice = v end end)
     R.notice:SetPoint("TOPLEFT", 10, -58)
+    R.all = S.Primary(S.Button(R, 100, 20, ""))
+    R.all:SetPoint("TOPRIGHT", -8, -56)
+    R.all:SetScript("OnClick", function() GH.Actions.Open("remove") end)
     R.rows = {}
     for i = 1, IDLE_ROWS do
         local row = CreateFrame("Frame", nil, R)
@@ -1021,15 +1041,10 @@ function UI.Build(frame)
         row.rank:SetWidth(76)
         row.rank:SetWordWrap(false)
         row.last = S.Text(row, 11, T.dim, "RIGHT")
-        row.last:SetPoint("RIGHT", row, "RIGHT", -54, 0)
-        row.btn = S.Button(row, 48, 20, "Find")
+        row.last:SetPoint("RIGHT", row, "RIGHT", -60, 0)
+        row.btn = S.Button(row, 54, 20, "Remove")
         row.btn:SetPoint("RIGHT")
-        row.btn:SetScript("OnClick", function()
-            local dd = row.data
-            if not dd then return end
-            OpenGuild()
-            GH.Print(("remove: click |cffffffff%s|r in the guild window, then Remove. Sorting by Last Online puts them together."):format(GH.Short(dd.full)))
-        end)
+        row.btn:SetScript("OnClick", function() if row.data then GH.Actions.Open("remove", row.data.full) end end)
         row:SetScript("OnEnter", function(s)
             s.hl:Show()
             local dd = s.data
