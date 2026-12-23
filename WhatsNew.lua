@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.1",
+        improved = {
+            "The shopping list shows auction prices if you have Auctionator or TradeSkillMaster, per item and for the whole list.",
+        },
+    },
     { version = "1.9.0",
         added = {
             "My Crafts, a new tab for your own characters. Play each one once and Guild Hall remembers its professions, cooldowns and materials.",

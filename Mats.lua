@@ -367,11 +367,20 @@ local function Money(c)
     return ("%dg %ds %dc"):format(math.floor(c / 10000), math.floor(c / 100) % 100, c % 100)
 end
 
+-- copper for one at the auction house and which addon said so: the first of Cys's Auction House, Auctionator and
+-- TradeSkillMaster that knows the item
 local function Price(id)
+    local function Good(ok, v) return ok and type(v) == "number" and v > 0 and v or nil end
     local ah = _G.CysAH
-    if not (ah and ah.GetPrice) then return nil end
-    local ok, p = pcall(ah.GetPrice, id)
-    return ok and type(p) == "number" and p or nil
+    local p = ah and ah.GetPrice and Good(pcall(ah.GetPrice, id))
+    if p then return p, "Cys's Auction House" end
+    local atr = _G.Auctionator
+    atr = atr and atr.API and atr.API.v1
+    p = atr and atr.GetAuctionPriceByItemID and Good(pcall(atr.GetAuctionPriceByItemID, "CysGuildHall", id))
+    if p then return p, "Auctionator" end
+    local tsm = _G.TSM_API
+    p = tsm and tsm.GetCustomPriceValue and Good(pcall(tsm.GetCustomPriceValue, "first(DBMinBuyout, DBMarket)", "i:" .. id))
+    if p then return p, "TSM" end
 end
 
 -- the game's auction house: Buy tab, search box, search
@@ -522,7 +531,7 @@ function M.PaintShop()
     local order = {}
     for _, e in ipairs(open) do order[#order + 1] = e end
     for _, e in ipairs(done) do order[#order + 1] = e end
-    local total, priced = 0, 0
+    local total, priced, from = 0, 0, nil
     for i = 1, SHOP_ROWS do
         local r = shop.rows[i]
         local e = order[i]
@@ -546,8 +555,11 @@ function M.PaintShop()
         end
     end
     for _, e in ipairs(open) do
-        local p = Price(e.id)
-        if p then total = total + p * Left(e); priced = priced + 1 end
+        local p, src = Price(e.id)
+        if p then
+            total = total + p * Left(e); priced = priced + 1
+            from = (from == nil or from == src) and src or "auction house"
+        end
     end
     local shown = math.max(1, math.min(SHOP_ROWS, #order))
     shop.field:SetHeight(shown * 20 + 8)
@@ -559,8 +571,8 @@ function M.PaintShop()
         if #open == 0 then
             lines[#lines + 1] = "|cff4fd66bYou have everything on the list.|r"
         elseif priced > 0 then
-            lines[#lines + 1] = ("About %s%s (Cys's Auction House prices)"):format(Money(total) or "0",
-                priced < #open and (" for " .. priced .. " of " .. #open) or "")
+            lines[#lines + 1] = ("About %s%s (%s prices)"):format(Money(total) or "0",
+                priced < #open and (" for " .. priced .. " of " .. #open) or "", from)
         end
         lines[#lines + 1] = AHOpen() and "Click a line to search; right-click removes it." or "At the auction house, click a line to search for it."
     end

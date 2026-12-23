@@ -35,6 +35,13 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Guild crafters on item tooltips** (`/guildhall tooltip` to turn off).
 - **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, raid prep targets and claims, and your craft cooldown timers if you turn that on.
 
+## Works with other addons
+Guild Hall runs on its own: none of these are required.
+- **Forever Dungeon Journal**: adds which boss or quest a recipe comes from, under Recipes nobody has. Without it you still see the trainers and vendors that you or a guildmate visited.
+- **Auctionator** or **TradeSkillMaster**: auction prices on the shopping list, per item and in total. Without one the list works the same, just without prices.
+- **Guild Roster Manager**: History can copy its data once (join dates, notes, bans, former members). After that you don't need it anymore.
+- **Cys's UI** or **Cys's Guild Recruiter**: their recruiter skips players on your do not invite list. Guild Hall also takes over the border color you picked in Cys's UI.
+
 ## Getting started
 On your first login a welcome window walks you through setup:
 1. Click **Initialize**: loads the guild roster and says hello to guildmates already running the addon, so their crafting data starts coming in.

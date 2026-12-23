@@ -2,6 +2,9 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.1
+- **Shopping list prices** now also come from Auctionator or TradeSkillMaster, whichever you have. The line at the bottom says where they are from.
+
 ## 1.9.0
 - **New My Crafts tab** for your own characters. Guild Hall reads each one when you play it (professions, cooldowns, materials in bags and bank), so log in on each alt once.
   - **Cooldowns**: Mooncloth, transmutes and the Salt Shaker for every character, ready ones first, with the time left on the rest.
