@@ -140,11 +140,12 @@ function Write-Signups($events) {
     }
     [void]$sb.AppendLine('}')
     $text = $sb.ToString()
-    if ($text -eq $script:LastSignups) { return }
+    # the time goes on its own line at the end, so Guild Hall can say how old the list is
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $old = $null
-    if (Test-Path -LiteralPath $SignupsPath) { $old = [IO.File]::ReadAllText($SignupsPath, [Text.Encoding]::UTF8) }
-    if ($text -ne $old) {
-        Write-Utf8 $SignupsPath $text
+    if (Test-Path -LiteralPath $SignupsPath) { $old = [IO.File]::ReadAllText($SignupsPath, [Text.Encoding]::UTF8) -replace 'CysGuildHall_DiscordTime = \d+\s*$', '' }
+    Write-Utf8 $SignupsPath ($text + "CysGuildHall_DiscordTime = $now`r`n")
+    if ($text -ne $old -and $text -ne $script:LastSignups) {
         $count = 0; if ($events) { foreach ($p in $events.PSObject.Properties) { $count += @($p.Value).Count } }
         Log ('Discord sign-ups saved for Guild Hall ({0}). They show in game after your next /reload or login.' -f $count)
     }

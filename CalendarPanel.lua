@@ -342,6 +342,7 @@ local function Rescan()
             if me and e.ct == "GUILD_EVENT" then SaveYou(e.key, me, e.st) end
         end
         if state.added then Added() end
+        GH.Fire("CALSCAN", list)
     end
 end
 
@@ -416,6 +417,7 @@ function Added()
         if e.ct == "GUILD_EVENT" and e.title == a.title and e.k == a.k and not a.old[e.key] then
             state.added = nil
             if a.role then SetMyRole(e.key, a.role) end
+            if GH.GuildChat then GH.GuildChat.Made(e) end
             if a.disc then
                 Mark(e)
             end
@@ -447,8 +449,15 @@ local function ReadInvites(e)
             local d = byName[Who(inv.name):lower()]
             if d then seen[d] = true end
             if not role and d then role = NormRole(d.r) end
-            list[#list + 1] = { name = inv.name, full = full, lvl = inv.level, class = inv.classFilename, st = inv.inviteStatus,
-                b = s and s[3] or 5, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 6 }
+            local st, b, clash = inv.inviteStatus, s and s[3] or 5, nil
+            -- in both lists: the calendar doesn't say when somebody answered, so a different answer
+            -- on Discord is shown beside it. No answer in the calendar yet: Discord's counts.
+            local ds = d and (DSTATUS[d.b] or d.b == "removed" and 103)
+            if ds and STATUS[ds][3] ~= b then
+                if b == 5 then st, b = ds, STATUS[ds][3] else clash = ds end
+            end
+            list[#list + 1] = { name = inv.name, full = full, lvl = inv.level, class = inv.classFilename, st = st,
+                b = b, clash = clash, mine = inv.inviteIsMine, role = role, ro = role and ROLE[role][3] or 6 }
         end
     end
     -- a character of yours that is no longer on the list took itself off
@@ -563,9 +572,11 @@ local function OpenSel()
 end
 
 -- role counts of the people going, kept per event for the Home page
-local tally = {}
+-- and the list itself for Invite + groups: lists[event key] = { list, t = GetTime() }
+local tally, lists = {}, {}
 local function Count(e, list)
     if not e or not list then return end
+    lists[e.key] = { list = list, t = GetTime() }
     local n = { T = 0, H = 0, M = 0, R = 0, F = 0, none = 0, going = 0 }
     for _, p in ipairs(list) do
         if p.b == 1 then
@@ -927,6 +938,8 @@ local function PaintWho(y, bottom)
     local list = state.invites
     d.whoHead:ClearAllPoints()
     d.whoHead:SetPoint("TOPLEFT", 12, y)
+    d.invBtn:ClearAllPoints()
+    d.invBtn:SetPoint("TOPRIGHT", -12, y + 4)
     for _, l in ipairs(d.lines) do l:Hide() end
     for _, s in ipairs(d.mk.classes) do s:Hide() end
     d.who:SetShown(list ~= nil)
@@ -1028,7 +1041,7 @@ local function PaintWho(y, bottom)
                 r.data = p
                 if p then
                     SetClassIcon(r.cls, p.class)
-                    r.name:SetText(short[p])
+                    r.name:SetText((p.clash and "|cfff0a04b!|r " or "") .. short[p])
                     r.name:SetTextColor(NameColor(p))
                 end
                 r:SetShown(p ~= nil)
@@ -1116,6 +1129,7 @@ local function PaintDetail(e)
     end
     d.discNote:SetShown(canDisc)
     d.whoHead:SetShown(not announce)
+    d.invBtn:SetShown(not announce and not e.over and GH.RaidInvite ~= nil and GH.RaidInvite.Allowed())
     d.mk:SetShown(not announce)
     if announce then
         d.who:Hide()
@@ -1137,6 +1151,7 @@ local function PaintForm()
     panel.dayDrop:Refresh()
     panel.roleNew:Refresh()
     panel.discNew:Refresh()
+    panel.tellNew:Refresh()
 end
 
 function Paint()
@@ -1303,10 +1318,11 @@ local REMIND_MIN = 15
 local YES = { [1] = true, [3] = true, [5] = true, [6] = true, [8] = true, [101] = true, [102] = true }
 local reminded = {}
 local function CheckReminders()
-    if not GH.db or not GH.db.settings.calRemind or InCombatLockdown() or not IsInGuild() then return end
+    if not GH.db or InCombatLockdown() or not IsInGuild() then return end
     -- don't move the game's calendar while someone is browsing it
     if CalendarFrame and CalendarFrame:IsShown() then return end
     Rescan()
+    if not GH.db.settings.calRemind then return end
     local now = C_DateAndTime.GetCurrentCalendarTime()
     local nowT = time({ year = now.year, month = now.month, day = now.monthDay, hour = now.hour, min = now.minute })
     for _, e in ipairs(state.events) do
@@ -1342,7 +1358,7 @@ local function BgRead(e)
     if not C_Calendar.IsEventOpen() then return end
     pcall(function()
         local info = C_Calendar.GetEventInfo()
-        if info and info.title == e.title then
+        if info and info.title == e.title and not OtherDay(e, info) then
             local list = ReadInvites(e)
             Snap(e, info, list)
             Count(e, list)
@@ -1411,6 +1427,51 @@ function UI.ReadRoles(e)
     BgNext()
 end
 
+-- For Invite + groups (RaidInvite.lua) and the guild chat line (GuildChat.lua)
+UI.SetClassIcon, UI.NameColor, UI.Who, UI.H12, UI.IsMine = SetClassIcon, NameColor, Who, H12, IsMine
+function UI.ClashText(p) return ({ "going", "tentative", "standby", "can't come" })[STATUS[p.clash][3]] end
+function UI.StatusOf(p) return STATUS[p.st] and STATUS[p.st][1] or "" end
+function UI.Type(e) return TYPES[e.type] or "Event" end
+function UI.DaysTo(e) return DaysTo(e.t.year, e.t.month, e.t.monthDay) end
+
+-- upcoming guild events (soonest first)
+function UI.Upcoming()
+    if not state.read and not (CalendarFrame and CalendarFrame:IsShown()) then Rescan() end
+    local out = {}
+    for _, e in ipairs(state.events) do if e.ct == "GUILD_EVENT" and not e.over then out[#out + 1] = e end end
+    return out
+end
+function UI.Picked() return state.sel end
+
+-- who answered an event, as last read: list, seconds ago
+function UI.People(key)
+    local l = key and lists[key]
+    if l then return l.list, GetTime() - l.t end
+end
+
+-- read that list again; false while the calendar is busy or in use
+function UI.Load(e)
+    if not e or bg.q or bg.cur or not BgFree() then return false end
+    readAt[e.key] = GetTime()
+    bg.q = { e }
+    BgNext()
+    return true
+end
+
+-- look for new events now (does nothing in combat or while a calendar is in use)
+local pollAt
+function UI.PollSoon(ask)
+    if pollAt then return end
+    pollAt = true
+    if ask and BgFree() then pcall(C_Calendar.OpenCalendar) end
+    C_Timer.After(3, function()
+        pollAt = nil
+        if BgFree() and IsInGuild() then Rescan() end
+    end)
+end
+GH.On("CALENDAR_NEW_EVENT", function() UI.PollSoon() end)
+GH.On("CALENDAR_UPDATE_GUILD_EVENTS", function() UI.PollSoon() end)
+
 -- what the sign-up button should offer: true while you have not answered
 function UI.NeedsAnswer(e)
     return e and not You(e) and true or false
@@ -1421,6 +1482,8 @@ GH.On("PLAYER_LOGIN", function()
         pcall(C_Calendar.OpenCalendar)
         C_Timer.After(5, CheckReminders)
         C_Timer.NewTicker(60, CheckReminders)
+        -- ask the server for events added by others
+        C_Timer.NewTicker(300, function() if IsInGuild() then UI.PollSoon(true) end end)
         C_Timer.After(15, function() BgRefresh(true) end)
         C_Timer.NewTicker(60, function() BgRefresh() end)
     end)
@@ -1625,7 +1688,7 @@ local function BuildForm()
     -- your role and Discord, both remembered for the next event
     local extra = CreateFrame("Frame", nil, box)
     extra:SetPoint("TOPLEFT", 0, -236)
-    extra:SetSize(380, 24)
+    extra:SetSize(380, 50)
     panel.extra = extra
     Row("Your role", 0, extra)
     local role = S.Dropdown(extra, 100, 24, function()
@@ -1644,8 +1707,13 @@ local function BuildForm()
     panel.discNew = disc
     Tip(disc, "Post to Discord", "Marks the new event for Discord by itself. It goes out at your next /reload or logout, with the Discord poster from the Guild Hall GitHub running on this PC.")
 
+    local tell = S.Check(extra, "Tell the guild in guild chat", function() return GH.db.settings.calTell end, function(v) GH.db.settings.calTell = v end)
+    tell:SetPoint("TOPLEFT", X, -32)
+    panel.tellNew = tell
+    Tip(tell, "Tell the guild", "Writes one line in guild chat when a new event is on the calendar, also for events you add in the game's own calendar. Same switch as on the Options page.")
+
     local add = S.Primary(S.Button(box, 110, 26, "Add event"))
-    add:SetPoint("TOPLEFT", X, -278)
+    add:SetPoint("TOPLEFT", X, -302)
     add:SetScript("OnClick", Create)
     panel.addBtn = add
     Tip(add, "Guild calendar", "Everyone in the guild sees it in the game's calendar too, with or without this addon.")
@@ -1801,6 +1869,13 @@ function UI.Build(frame)
     -- who is coming
     d.whoHead = Label(body, "Who is coming")
     d.whoHead:SetPoint("TOPLEFT", 12, -100)
+    d.invBtn = S.Button(body, 104, 20, "Invite + groups")
+    d.invBtn:SetScript("OnClick", function()
+        local e = Selected()
+        if e then GH.RaidInvite.Open(e.key) end
+    end)
+    Tip(d.invBtn, "Invite + groups", "Invite everyone who signed up here, in the game's calendar or on Discord, and sort them into groups.")
+    d.invBtn:Hide()
     local mk = CreateFrame("Frame", nil, body)
     mk:SetSize(360, 18)
     mk.classes = {}
@@ -1868,6 +1943,7 @@ function UI.Build(frame)
                 GameTooltip:SetText(Who(p.name), NameColor(p))
                 if p.lvl and p.lvl > 0 then GameTooltip:AddLine("Level " .. p.lvl, 1, 1, 1) end
                 GameTooltip:AddLine(p.dc and "Signed up on Discord" or StatusText(p.st), 0.84, 0.77, 0.62)
+                if p.clash then GameTooltip:AddLine("Different answer on Discord: " .. UI.ClashText(p), 0.94, 0.63, 0.29, true) end
                 GameTooltip:Show()
             end)
             r:SetScript("OnLeave", HideTip)

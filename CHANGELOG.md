@@ -11,6 +11,15 @@ All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 - Home: cooldowns that are ready show under **For you**.
 - **Tell the guild when my cooldowns are ready** (a switch on My Crafts, off until you turn it on): the Crafting page then shows guildmates whether your Mooncloth or transmute is ready. Only the timers are shared.
 - `/guildhall mycrafts` opens the new tab.
+- **New Invite + groups page** for officers and raid leaders (Raids > Show, or the button on an event). `/guildhall invite` opens it too.
+  - **One invite list** with everyone who signed up in Guild Hall, in the game's calendar or on Discord. Pick whether tentative and standby count, and click a name to leave someone out. It shows who is here, offline, in another group, declined, or online on another character.
+  - **Invite** sends the invites and turns the group into a raid when it needs to. Anyone who doesn't answer can be invited again with one click.
+  - **Suggest groups** spreads tanks and healers, and puts melee and ranged together. Change it by clicking or dragging names. **Sort the raid** then moves everyone to their group, out of combat.
+  - Names typed in on Discord that nobody in the guild has are marked, never guessed. If someone gave a different answer on Discord than in the calendar, a **!** shows on their name.
+- **Tell the guild about new events**: one line in guild chat when an event lands on the guild calendar, whether you add it in Guild Hall or in the game's own calendar. With the switch on, officers also announce events from people without Guild Hall. Only one of you says it. Off until you turn it on, in the New event form or on Options.
+- Guildmates who run Guild Hall get a pop-up for a new event; click it to open the event.
+- **Main's name in guild chat**: an alt's name shows who it belongs to, like "Bobalt (Bob)". Only you see it; there's a switch on Options.
+- Discord poster: it now saves the time of the last check, so Invite + groups can say how old the Discord sign-ups are. Close and start it again after updating.
 - New files: exit and restart the game after updating, a /reload is not enough.
 
 ## 1.8.0

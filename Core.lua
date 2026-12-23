@@ -740,7 +740,7 @@ end)
 --------------------------------------------------------------------------------
 -- Saved data
 --------------------------------------------------------------------------------
-local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true,
+local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true, calTell = false, chatMain = true,
     craftSort = "name", shopAuto = true, bankShare = false, scale = 1.1 }
 
 GH.On("ADDON_LOADED", function(name)
@@ -770,7 +770,7 @@ end)
 
 -- Files added in an update only load after a full game restart (a /reload keeps the
 -- old file list). Each release that adds a file lists one table it creates here.
-GH.NEW_FILES = { "RosterPanel", "HomePanel", "Alts", "CraftsPanel" }
+GH.NEW_FILES = { "RosterPanel", "HomePanel", "Alts", "CraftsPanel", "RaidInvite", "GuildChat" }
 function GH.NeedsRestart()
     for _, k in ipairs(GH.NEW_FILES) do
         if GH[k] == nil then return true end
@@ -894,6 +894,8 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Window then GH.Window.Open(nil, "prep") end
     elseif msg == "calendar" or msg == "cal" or msg == "events" or msg == "raids" then
         if GH.Window then GH.Window.Open(nil, "cal") end
+    elseif msg == "invite" or msg == "groups" then
+        if GH.RaidInvite then GH.RaidInvite.Open() end
     elseif msg == "alts" or msg == "main" then
         if GH.Window then GH.Window.OpenAlts() end
     elseif msg == "roster" or msg == "members" then
@@ -926,7 +928,7 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Comm then GH.Comm.Hello(true) end
         GH.Print("asked the guild for newer crafting data.")
     elseif msg == "help" then
-        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; home, crafting, mycrafts, crafters, requests, gaps, calendar, prep, bank, members, officer, alts, mats, shop, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
+        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; home, crafting, mycrafts, crafters, requests, gaps, calendar, invite, prep, bank, members, officer, alts, mats, shop, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
     elseif msg ~= "" then
         if GH.Window then GH.Window.Open(msg) end
     else

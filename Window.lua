@@ -864,11 +864,11 @@ end
 -- state.tab is the view, GROUP says which tab it lives on.
 --------------------------------------------------------------------------------
 local GROUP = { home = "home", mine = "mine", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
-    cal = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", options = "options" }
+    cal = "raids", invite = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", options = "options" }
 local PAGES = { craft = "Crafting", mine = "My Crafts", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
 local VIEWS = {
     craft = { { "craft", "Items we can make" }, { "crafters", "Crafters" }, { "requests", "Requests" }, { "gaps", "Recipes nobody has" } },
-    raids = { { "cal", "Calendar" }, { "prep", "Raid prep" } },
+    raids = { { "cal", "Calendar" }, { "invite", "Invite + groups" }, { "prep", "Raid prep" } },   -- invite: officers and raid leaders
     members = { { "roster", "Members" }, { "officer", "Officer tools" } },   -- officers only
 }
 local ABOUT = {
@@ -878,6 +878,7 @@ local ABOUT = {
     gaps = "What the guild is missing, and where to learn it.",
     mine = "Your cooldowns, what you can make yourself, and what your characters hold.",
     cal = "Click an event to sign up and see who is coming.",
+    invite = "Tick who comes, invite them, then sort the groups.",
     prep = "What the raid needs. Claim a part, then hand it in.",
     bank = "What the guild bank held the last time someone looked.",
     roster = "Pick a name for their professions and alts.",
@@ -1007,6 +1008,8 @@ local function Rebuild()
     elseif state.tab == "cal" then
         -- and the calendar panel
         if GH.CalPanel then GH.CalPanel.Paint() end
+    elseif state.tab == "invite" then
+        if GH.RaidInvite then GH.RaidInvite.Paint() end
     elseif state.tab == "roster" or state.tab == "officer" then
         if GH.RosterPanel then GH.RosterPanel.Paint() end
     elseif state.tab == "mine" then
@@ -1753,6 +1756,7 @@ function SetTab(tab)
     if frame.altsPanel then frame.altsPanel:Hide() end
     if frame.prep then frame.prep:SetShown(tab == "prep") end
     if frame.cal then frame.cal:SetShown(tab == "cal") end
+    if frame.invite then frame.invite:SetShown(tab == "invite") end
     if frame.roster then
         if GROUP[tab] == "members" then GH.RosterPanel.SetView(tab == "officer" and "off" or "members") end
         frame.roster:SetShown(GROUP[tab] == "members")
@@ -1779,7 +1783,7 @@ end
 --------------------------------------------------------------------------------
 -- Options panel (covers the list + detail while the Options tab is on)
 --------------------------------------------------------------------------------
-local OPT_ROWS = 9
+local OPT_ROWS = 7
 local function DoneFmt(v)
     if v >= 24 then return v == 24 and "1 day" or (v / 24 .. " days") end
     return v == 1 and "1 hour" or (v .. " hours")
@@ -1955,6 +1959,8 @@ function BuildOptions()
     for i, it in ipairs({
         { "Shopping list opens with the auction house", function() return set.shopAuto end, function(v) set.shopAuto = v end },
         { "Post guild bank recipes nobody knows in guild chat", function() return set.bankShare end, function(v) set.bankShare = v end },
+        { "Tell guild chat about new events (officers: also others')", function() return set.calTell end, function(v) set.calTell = v end },
+        { "Show the main's name next to alts in guild chat", function() return set.chatMain end, function(v) set.chatMain = v end },
     }) do
         local c = S.Check(opt, it[1], it[2], it[3])
         c:SetPoint("TOPLEFT", ab, "BOTTOMLEFT", 0, -14 - (i - 1) * 24)
@@ -1963,7 +1969,7 @@ function BuildOptions()
 
     -- Text font: Clean (sharp, default) or Classic (the game's Friz Quadrata); applies after a reload
     local fl = S.Text(opt, 11, T.text)
-    fl:SetPoint("TOPLEFT", ab, "BOTTOMLEFT", 0, -14 - 2 * 24 - 3)
+    fl:SetPoint("TOPLEFT", ab, "BOTTOMLEFT", 0, -14 - 4 * 24 - 3)
     fl:SetText("Text font")
     opt.font = S.Dropdown(opt, 170, 18, function()
         return { { "clean", "Clean (sharper)" }, { "classic", "Classic (Friz Quadrata)" } }
@@ -2545,11 +2551,12 @@ local function Build()
         local out = {}
         for _, v in ipairs(VIEWS[GROUP[state.tab]] or {}) do
             local text = v[2]
+            if v[1] == "invite" and not (GH.RaidInvite and GH.RaidInvite.Allowed()) and state.tab ~= "invite" then text = nil end
             if v[1] == "requests" then
                 local n = GH.Requests.ForMe()
                 if n > 0 then text = ("%s (%d for you)"):format(text, n) end
             end
-            out[#out + 1] = { v[1], text }
+            if text then out[#out + 1] = { v[1], text } end
         end
         return out
     end, function() return state.tab end, function(v) SetTab(v) end)
@@ -3037,6 +3044,7 @@ local function Build()
     if GH.HomePanel then frame.home = GH.HomePanel.Build(frame, HEAD_H + 1) end
     if GH.PrepPanel then frame.prep = GH.PrepPanel.Build(frame) end
     if GH.CalPanel then frame.cal = GH.CalPanel.Build(frame) end
+    if GH.RaidInvite then frame.invite = GH.RaidInvite.Build(frame) end
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end
     if GH.BankPanel then frame.gbank = GH.BankPanel.Build(frame) end
     if GH.CraftsPanel then frame.mine = GH.CraftsPanel.Build(frame) end

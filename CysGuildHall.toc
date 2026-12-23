@@ -23,6 +23,8 @@ Tooltip.lua
 Window.lua
 PrepPanel.lua
 CalendarPanel.lua
+GuildChat.lua
+RaidInvite.lua
 RosterPanel.lua
 BankPanel.lua
 CraftsPanel.lua

@@ -878,6 +878,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         if nm then SeenVersion(InName(nm, senderRealm), ver) end
     elseif kind == "O" then
         if GH.Alts then GH.Alts.Receive(text, sender) end
+    elseif kind == "P" then
+        if GH.GuildChat then GH.GuildChat.Receive(text) end
     elseif kind == "Y" then
         OnSpecs(text, sender)
     elseif kind == "G" then
