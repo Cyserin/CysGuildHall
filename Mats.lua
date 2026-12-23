@@ -578,17 +578,18 @@ function M.ShowShop()
     M.PaintShop()
 end
 
--- Add the reagents you are missing (bags + bank) for count x recipe
-function M.ShopAdd(recipeID, count)
-    local c = GH.Prof.Resolve(recipeID) or {}
+-- Add the reagents you are missing (bags + bank) for count x recipe. My Crafts passes owned(itemID) =
+-- what you have on every character, and the reagents + name of a craft that is not a recipe.
+function M.ShopAdd(recipeID, count, owned, reagents, name)
+    local c = reagents and { r = reagents } or GH.Prof.Resolve(recipeID) or {}
     local l = ShopList()
-    local what = GH.Index and GH.Index.RecipeName(recipeID) or nil
+    local what = name or GH.Index and GH.Index.RecipeName(recipeID) or nil
     local added = 0
     for _, rg in ipairs(c.r or {}) do
         local id, need = rg[1], rg[2] * (count or 1)
         local have = Count(id)
-        if have < need then
-            local miss = need - have
+        local miss = need - (owned and owned(id) or have)
+        if miss > 0 then
             local cur
             for _, e in ipairs(l) do if e.id == id then cur = e; break end end
             if cur then

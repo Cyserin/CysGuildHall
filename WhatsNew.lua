@@ -11,6 +11,15 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.0",
+        added = {
+            "My Crafts, a new tab for your own characters. Play each one once and Guild Hall remembers its professions, cooldowns and materials.",
+            "Cooldowns: Mooncloth, transmutes and the Salt Shaker on every character, with the time left. Ready ones also show on Home under For you.",
+            "Can I make it? A checklist of crafts to cover yourself: Mooncloth, Arcanite, flasks, potions and more. It says who of yours can make each one, or how close your best character is. Search any craft to add it, or take one off.",
+            "Pick a craft to see its materials on every character and in the guild bank. Add to shopping list only adds what you're short on after counting all of them.",
+            "Tell the guild when my cooldowns are ready (off until you turn it on, on My Crafts): guildmates see on the Crafting page whose Mooncloth or transmute is ready.",
+        },
+    },
     { version = "1.8.0",
         improved = {
             "New Bank page: items sit under headers by type that you can open and close, and the right side opens on a summary of the gold, how full each tab is, and what changed recently.",

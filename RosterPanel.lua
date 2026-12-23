@@ -583,6 +583,7 @@ function UI.SetView(v)
 end
 
 UI.ProfIcon = ProfIcon
+UI.SetClassIcon = SetClassIcon
 
 -- open the Members page on one player (Home search)
 function UI.Select(full)

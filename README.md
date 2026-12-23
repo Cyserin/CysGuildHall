@@ -8,6 +8,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 
 ## Features
 - **Home page**: search items, players and professions in one box, browse by profession, see what is waiting on you (craft requests, raid prep you owe) and the next raid with its role counts.
+- **My Crafts**: your own characters in one place. Craft cooldowns (Mooncloth, transmutes, Salt Shaker) with the time left, a checklist of what you can make yourself and what is missing, and materials counted on every character plus the guild bank (`/guildhall mycrafts`).
 - **Search any item or recipe** to see who can craft it, online first, with their skill level. Alts share a line with their main: each player picks their main and alts in Options (characters on the same account join by themselves), else a note that says alt and names the main.
 - **Reagents with have / need**: counts from your bags and bank, with a Make -/+ for several crafts.
 - **Level filter**: sort crafts by the level needed to use or equip them, or show only what fits your level.
@@ -27,7 +28,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Guild news pop-ups**: a small note when a guildmate adds a profession or learns new recipes (click it to browse that profession).
 - **No Bind on Pickup items**: recipes that make BoP items are left out, since a guildmate can't hand them over.
 - **Guild crafters on item tooltips** (`/guildhall tooltip` to turn off).
-- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, and raid prep targets and claims.
+- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, raid prep targets and claims, and your craft cooldown timers if you turn that on.
 
 ## Getting started
 On your first login a welcome window walks you through setup:

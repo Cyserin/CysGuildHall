@@ -2,6 +2,17 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.0
+- **New My Crafts tab** for your own characters. Guild Hall reads each one when you play it (professions, cooldowns, materials in bags and bank), so log in on each alt once.
+  - **Cooldowns**: Mooncloth, transmutes and the Salt Shaker for every character, ready ones first, with the time left on the rest.
+  - **Can I make it?**: a checklist of crafts to cover yourself (Mooncloth, Arcanite, Refined Deeprock Salt, flasks, potions, Mongoose, bandages). It shows which of your characters makes each one. If none does, it says how close your best one is, where the recipe comes from, and how many guildmates can help. Search any craft to add it, or take one off the list.
+  - **Materials**: pick a craft and see what every character and the guild bank hold. **Add to shopping list** adds only what is still short after counting all of them.
+  - **My characters**: professions, skill and cooldowns of each one. Hide the ones you don't play.
+- Home: cooldowns that are ready show under **For you**.
+- **Tell the guild when my cooldowns are ready** (a switch on My Crafts, off until you turn it on): the Crafting page then shows guildmates whether your Mooncloth or transmute is ready. Only the timers are shared.
+- `/guildhall mycrafts` opens the new tab.
+- New files: exit and restart the game after updating, a /reload is not enough.
+
 ## 1.8.0
 - **New Bank page**, laid out like Crafting:
   - Items sit under a header per type (Consumable, Recipe, Trade Goods...) with their count. Click a header to open or close it; it stays that way. A dropdown switches to By tab, A-Z or Most first.

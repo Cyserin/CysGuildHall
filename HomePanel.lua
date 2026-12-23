@@ -193,6 +193,22 @@ local function Todo()
         out[#out + 1] = { icon = ItemIcon(c and c.o), item = c and c.o, text = ("%dx %s"):format(r.n or 1, GH.Index.RecipeName(r.rc)), sub = sub,
             go = function() GH.Window.OpenRequest(r.id) end }
     end
+    -- your craft cooldowns that are ready, one line per kind
+    local kinds, order = {}, {}
+    for _, x in ipairs(GH.Alts and GH.CraftsPanel and GH.Alts.Cooldowns() or {}) do
+        if x.at == 0 then
+            if not kinds[x.cd] then kinds[x.cd] = {}; order[#order + 1] = x.cd end
+            table.insert(kinds[x.cd], x.c)
+        end
+    end
+    local ready = {}
+    for _, cd in ipairs(order) do
+        local who = {}
+        for i, c in ipairs(kinds[cd]) do who[i] = c.me and "this character" or GH.Short(c.full) end
+        local c = GH.Alts.Craft(GH.Alts.MainCraft(kinds[cd][1].full, cd))
+        ready[#ready + 1] = { icon = ItemIcon(c.o), item = c.o, text = cd.name .. " is ready", sub = "On " .. table.concat(who, ", "),
+            go = function() GH.CraftsPanel.SelectCd(kinds[cd][1].full, cd) end }
+    end
     for _, o in ipairs(GH.Prep and GH.Prep.Owed and GH.Prep.Owed() or {}) do
         local due = GH.Prep.DueText(o.t, true)
         local sub = "Raid prep" .. (due == "overdue" and ", overdue" or due and (", due " .. due) or "")
@@ -200,6 +216,7 @@ local function Todo()
         out[#out + 1] = { icon = ItemIcon(o.item), item = o.item, text = ("%dx %s"):format(o.owe, ItemName(o.item)), sub = sub,
             go = function() if GH.PrepPanel then GH.PrepPanel.Select(o.t.id, o.item) end end }
     end
+    for _, r in ipairs(ready) do out[#out + 1] = r end
     return out
 end
 
@@ -220,7 +237,7 @@ local function PaintTodo()
     panel.todoMore:SetText(more and ("+%d more"):format(#list - TODO_ROWS) or "")
     panel.todoNone:SetShown(#list == 0)
     if #list == 0 then
-        panel.todoNone:SetText(GH.Guild() and "You're all caught up.\n\nCraft requests you can make and raid prep\nyou claimed show up here." or "You are not in a guild.")
+        panel.todoNone:SetText(GH.Guild() and "You're all caught up.\n\nCraft requests you can make, raid prep you\nclaimed and ready cooldowns show up here." or "You are not in a guild.")
     end
 end
 
@@ -276,6 +293,7 @@ function UI.PaintSoon()
 end
 local function CalChanged() state.rescan = true; UI.PaintSoon() end
 GH.Listen("PREP", UI.PaintSoon)
+GH.Listen("CRAFTS", UI.PaintSoon)
 GH.Listen("CALREAD", UI.PaintSoon)
 GH.On("CALENDAR_UPDATE_EVENT_LIST", CalChanged)
 GH.On("CALENDAR_UPDATE_GUILD_EVENTS", CalChanged)

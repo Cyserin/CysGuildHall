@@ -863,9 +863,9 @@ end
 -- Pages: five tabs; Crafting and Raids hold several views, picked with the Show dropdown.
 -- state.tab is the view, GROUP says which tab it lives on.
 --------------------------------------------------------------------------------
-local GROUP = { home = "home", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
+local GROUP = { home = "home", mine = "mine", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
     cal = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", options = "options" }
-local PAGES = { craft = "Crafting", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
+local PAGES = { craft = "Crafting", mine = "My Crafts", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
 local VIEWS = {
     craft = { { "craft", "Items we can make" }, { "crafters", "Crafters" }, { "requests", "Requests" }, { "gaps", "Recipes nobody has" } },
     raids = { { "cal", "Calendar" }, { "prep", "Raid prep" } },
@@ -876,6 +876,7 @@ local ABOUT = {
     crafters = "Pick a crafter to see all their professions.",
     requests = "Crafts people asked for. Claim one, or follow your own.",
     gaps = "What the guild is missing, and where to learn it.",
+    mine = "Your cooldowns, what you can make yourself, and what your characters hold.",
     cal = "Click an event to sign up and see who is coming.",
     prep = "What the raid needs. Claim a part, then hand it in.",
     bank = "What the guild bank held the last time someone looked.",
@@ -1008,6 +1009,8 @@ local function Rebuild()
         if GH.CalPanel then GH.CalPanel.Paint() end
     elseif state.tab == "roster" or state.tab == "officer" then
         if GH.RosterPanel then GH.RosterPanel.Paint() end
+    elseif state.tab == "mine" then
+        if GH.CraftsPanel then GH.CraftsPanel.Paint() end
     elseif state.tab == "bank" then
         if GH.BankPanel then GH.BankPanel.Paint() end
     elseif state.tab == "gaps" then
@@ -1534,7 +1537,8 @@ function PaintDetail()
             r.dot:SetColorTexture(cr.online and T.green[1] or 0.35, cr.online and T.green[2] or 0.35, cr.online and T.green[3] or 0.35)
             local cr_r, cr_g, cr_b = GH.ClassColor(cr.name)
             if not cr.online then cr_r, cr_g, cr_b = 0.70, 0.65, 0.55 end
-            r.text:SetText(GH.Short(cr.name) .. SpecTag(cr.x) .. AltSuffix(cr))
+            local cdNote = GH.Alts and GH.Alts.CrafterNote(id, cr)   -- shared craft cooldown
+            r.text:SetText(GH.Short(cr.name) .. SpecTag(cr.x) .. AltSuffix(cr) .. (cdNote and ("  " .. cdNote) or ""))
             r.text:SetTextColor(cr_r, cr_g, cr_b)
             local wt = WhisperTarget(cr)
             r.wh:SetShown(wt and true or false)
@@ -1754,6 +1758,7 @@ function SetTab(tab)
         frame.roster:SetShown(GROUP[tab] == "members")
     end
     if frame.gbank then frame.gbank:SetShown(tab == "bank") end
+    if frame.mine then frame.mine:SetShown(tab == "mine") end
     frame.srcBtn:SetShown(tab == "gaps")
     frame.lvlBtn:SetShown(tab == "craft")
     frame.reqBtn:SetShown(tab == "requests")
@@ -2497,12 +2502,12 @@ local function Build()
     local close = S.Close(header)
     close:SetPoint("RIGHT", -8, 0)
     close:SetScript("OnClick", function() frame:Hide() end)
-    -- five tabs after the title, then the Options gear beside the close button
+    -- the tabs after the title, then the Options gear beside the close button
     frame.tabs = {}
     local prev
-    for _, t in ipairs({ { "home", "Home", "home" }, { "craft", "Crafting", "craft" }, { "raids", "Raids", "cal" },
+    for _, t in ipairs({ { "home", "Home", "home" }, { "craft", "Crafting", "craft" }, { "mine", "My Crafts", "mine" }, { "raids", "Raids", "cal" },
         { "bank", "Bank", "bank" }, { "members", "Members", "roster" } }) do
-        if t[1] ~= "home" or GH.HomePanel then
+        if (t[1] ~= "home" or GH.HomePanel) and (t[1] ~= "mine" or GH.CraftsPanel) then
             local b = S.Tab(header, t[2])
             b:SetHeight(HEAD_H)
             if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) else b:SetPoint("LEFT", title, "RIGHT", 26, 0) end
@@ -3034,6 +3039,7 @@ local function Build()
     if GH.CalPanel then frame.cal = GH.CalPanel.Build(frame) end
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end
     if GH.BankPanel then frame.gbank = GH.BankPanel.Build(frame) end
+    if GH.CraftsPanel then frame.mine = GH.CraftsPanel.Build(frame) end
 
     frame:SetScript("OnShow", function()
         local gn = GetGuildInfo("player")

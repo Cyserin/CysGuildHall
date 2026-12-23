@@ -187,6 +187,7 @@ local function Finish(pid, skill, max, learned, partial, all)
             if GH.Comm then GH.Comm.SendList(pid, 3) end
         end
     end
+    if GH.Alts then GH.Alts.SaveProf(pid, skill, max, learned, partial) end   -- My Crafts
     local g = GH.Guild()
     if not g then return end
     local me = GH.Me()

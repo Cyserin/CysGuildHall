@@ -13,6 +13,7 @@
 --   A  a player's main + alts (1.1.0+, only to members whose hello has "!=1")
 --   K  one guild bank tab's stock, or the bank's gold (1.3.0+, hello "*=1"; see Bank.lua)
 --   Y  a character's profession specializations (1.7.0+; older versions ignore it)
+--   O  when a character's craft cooldowns are ready, opt-in (1.9.0+; see Alts.lua)
 --   J  one guild bank tab's log, or the gold log (1.3.3+, hello "*L=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
@@ -245,6 +246,7 @@ function C.SendGuid(delay)
         Push("G~" .. OutName(GH.Me()) .. "~" .. guid)
         Push("V~" .. OutName(GH.Me()) .. "~" .. tostring(GH.version))
         C.SendSpecs()
+        if GH.Alts then GH.Alts.Share(2) end
     end)
 end
 
@@ -874,6 +876,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
     elseif kind == "V" then
         local nm, ver = text:match("^V~([^~]+)~(%d+[%d%.]*)$")
         if nm then SeenVersion(InName(nm, senderRealm), ver) end
+    elseif kind == "O" then
+        if GH.Alts then GH.Alts.Receive(text, sender) end
     elseif kind == "Y" then
         OnSpecs(text, sender)
     elseif kind == "G" then
