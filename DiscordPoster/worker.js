@@ -176,6 +176,7 @@ async function fillClasses(env, roster, now) {
 // Raid teams (roster.json of the raid audit page) and seats
 // -----------------------------------------------------------------------------
 const TEAMS_EVERY = 60;  // seconds between two looks at roster.json
+const LOOK = 3;  // raise it when the look of the post changes: open posts are redone once after a deploy
 const CORE_MARK = "⭐";
 const TEAM_ROLE = { tank: "T", heal: "H", melee: "M", ranged: "R" };
 
@@ -302,7 +303,7 @@ async function refreshPosts(env) {
   try {
     const teams = await getTeams(env, true);
     if (!teams) return;
-    const mark = JSON.stringify(teams);
+    const mark = LOOK + JSON.stringify(teams);
     if (await getKv(env, "teamsPosted") === mark) return;
     const now = Math.floor(Date.now() / 1000);
     const rows = (await env.DB.prepare("SELECT key FROM events WHERE at > ? AND msg IS NOT NULL").bind(now - 3600).all()).results || [];
@@ -422,10 +423,12 @@ function render(ev, signups, env, teams) {
   if (totals.length) lines.push(totals.join("   "));
 
   // one column per role, numbered in sign-up order
-  const place = new Map(inRaid.map((p, i) => [p, i + 1]));
   const core = new Set(L ? L.seated.filter((x) => x.k === 0).map((x) => x.p) : []);
+  // core raiders have the star, so only the others are counted
+  const place = new Map(inRaid.filter((p) => !core.has(p)).map((p, i) => [p, i + 1]));
   const roleOf = new Map(L ? L.seated.map((x) => [x.p, x.r]) : going.map((p) => [p, p.r]));
-  const row = (p) => `\`${place.get(p)}\` ${ci(p.c)} ${safe(p.n)}${core.has(p) ? " " + CORE_MARK : ""}`;
+  // the star stands in for the number: behind the name it wrapped to a line of its own
+  const row = (p) => `${core.has(p) ? CORE_MARK : "`" + place.get(p) + "`"} ${ci(p.c)} ${safe(p.n)}`;
   const fields = [];
   for (const [r, label] of [["T", "Tanks"], ["H", "Healers"], [null], ["M", "Melee"], ["R", "Ranged"], [null]]) {
     if (!r) { fields.push({ name: "\u200b", value: "\u200b", inline: true }); continue; }
