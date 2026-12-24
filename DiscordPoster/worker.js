@@ -7,6 +7,11 @@
 // post. The Discord poster on your PC sends the game's side (POST /sync) and
 // fetches the Discord side for Guild Hall (GET /signups).
 //
+// Raid teams (optional): with TEAMS_URL set, the post gives out the seats of a raid.
+// Core raiders of the team always get one, then the tanks and healers still needed,
+// then damage. Everyone else is on a waitlist. The raid planner on the audit page
+// reads the same sign-ups from GET /raids (character names only, no Discord accounts).
+//
 // Cloudflare settings (Worker > Settings):
 //   Variables and secrets:
 //     DISCORD_PUBLIC_KEY   (text)    Developer Portal > General Information > Public Key
@@ -14,6 +19,7 @@
 //     CHANNEL_ID           (text)    the raid channel's ID
 //     SYNC_KEY             (secret)  any long random password; the same goes in the PC poster
 //     PING_ROLE_ID         (text, optional) role pinged when a new event is posted
+//     TEAMS_URL            (text, optional) roster.json of the raid audit page
 //     EMOJI                (text, optional) JSON: {"class":{"WARRIOR":"<:warrior:123>"},"role":{"T":"<:tank:456>"}}
 //   Bindings:
 //     D1 database bound as  DB
@@ -50,9 +56,17 @@ export default {
       if (req.method === "POST" && url.pathname === "/interactions") return await interactions(req, env, ctx);
       if (url.pathname === "/sync" || url.pathname === "/signups") {
         if (!env.SYNC_KEY || req.headers.get("Authorization") !== "Bearer " + String(env.SYNC_KEY).trim()) return new Response("no", { status: 401 });
-        if (req.method === "POST" && url.pathname === "/sync") return json(await sync(await req.json(), env));
-        if (req.method === "GET" && url.pathname === "/signups") return json(await allSignups(env));
+        if (req.method === "POST" && url.pathname === "/sync") {
+          const done = await sync(await req.json(), env);
+          ctx.waitUntil(refreshPosts(env));
+          return json(done);
+        }
+        if (req.method === "GET" && url.pathname === "/signups") {
+          ctx.waitUntil(refreshPosts(env));
+          return json(await allSignups(env));
+        }
       }
+      if (req.method === "GET" && url.pathname === "/raids") return await raids(env, ctx);
       if (url.pathname === "/") return new Response("Cys's Guild Hall sign-up bot is running.");
       return new Response("not found", { status: 404 });
     } catch (e) {
@@ -74,7 +88,24 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS users (user TEXT PRIMARY KEY, char TEXT, class TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)"),
   ]);
+  // since = place in line; databases from before 1.9.2 don't have it yet
+  const cols = (await db.prepare("PRAGMA table_info(signups)").all()).results || [];
+  if (!cols.some((c) => c.name === "since")) {
+    try {
+      await db.prepare("ALTER TABLE signups ADD COLUMN since INTEGER").run();
+    } catch (e) {
+      if (!/duplicate column/i.test(String(e && e.message))) throw e;  // two requests at once
+    }
+  }
   ready = true;
+}
+
+async function getKv(env, k) {
+  const row = await env.DB.prepare("SELECT v FROM kv WHERE k = ?").bind(k).first();
+  return row ? row.v : null;
+}
+async function setKv(env, k, v) {
+  await env.DB.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)").bind(k, String(v)).run();
 }
 
 async function getEvent(env, key) {
@@ -85,7 +116,7 @@ async function getEvent(env, key) {
 }
 
 async function getSignups(env, key) {
-  const r = await env.DB.prepare("SELECT * FROM signups WHERE key = ? ORDER BY t").bind(key).all();
+  const r = await env.DB.prepare("SELECT * FROM signups WHERE key = ? ORDER BY COALESCE(since, t), t").bind(key).all();
   return r.results || [];
 }
 
@@ -142,6 +173,169 @@ async function fillClasses(env, roster, now) {
 }
 
 // -----------------------------------------------------------------------------
+// Raid teams (roster.json of the raid audit page) and seats
+// -----------------------------------------------------------------------------
+const TEAMS_EVERY = 60;  // seconds between two looks at roster.json
+const CORE_MARK = "⭐";
+const TEAM_ROLE = { tank: "T", heal: "H", melee: "M", ranged: "R" };
+
+function num(v, fallback) { const n = Number(v); return v != null && Number.isFinite(n) && n >= 0 ? n : fallback; }
+
+// only what the seats need, so other changes to the file don't touch the posts
+function readTeams(file) {
+  if (!file || !Array.isArray(file.characters)) return null;
+  const had = Array.isArray(file.teams) && file.teams.length > 0;
+  const teams = (had ? file.teams : [{ id: "1", name: "Raid team 1" }]).map((t) => ({
+    id: String(t.id), name: String(t.name || ""), size: num(t.size, 10) || 10, tanks: num(t.tanks, 2), healers: num(t.healers, 2),
+  }));
+  const chars = {};
+  for (const c of file.characters) {
+    if (!c || !c.name) continue;
+    let team = had ? (c.team == null ? null : String(c.team)) : (c.group === "main" ? "1" : null);
+    if (!teams.some((t) => t.id === team)) team = null;
+    const main = team !== null && c.group === "main";
+    chars[String(c.name).toLowerCase()] = { team, main, core: main && !!c.core, r: TEAM_ROLE[c.role] || "M" };
+  }
+  return { teams, chars };
+}
+
+// The copy in the database is used unless it's older than TEAMS_EVERY and look = true.
+// A page that doesn't answer never takes the teams away.
+async function getTeams(env, look) {
+  const link = String(env.TEAMS_URL || "").trim();
+  if (!link) return null;
+  const have = await getKv(env, "teams");
+  const now = Math.floor(Date.now() / 1000);
+  if (have && (!look || now - Number(await getKv(env, "teamsAt") || 0) < TEAMS_EVERY)) return JSON.parse(have);
+  try {
+    const res = await fetch(link + (link.includes("?") ? "&" : "?") + "t=" + Math.floor(now / TEAMS_EVERY), { signal: AbortSignal.timeout(have ? 5000 : 1500) });
+    if (!res.ok) throw new Error("answered " + res.status);
+    const teams = readTeams(await res.json());
+    if (!teams) throw new Error("has no characters");
+    const text = JSON.stringify(teams);
+    if (text !== have) await setKv(env, "teams", text);
+    await setKv(env, "teamsAt", now);
+    return teams;
+  } catch (e) {
+    console.log("TEAMS_URL", e && e.message || e);
+    if (have) await setKv(env, "teamsAt", now);
+    return have ? JSON.parse(have) : null;
+  }
+}
+
+function plain(s) { return " " + String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " "; }
+
+// Which team and how many seats: from the event's title ("Raid team 2", "team 2",
+// "25 man"), else the first team with its own size. Only raids have seats.
+function planOf(g, teams) {
+  if (!teams || !teams.teams.length || g.kind !== "Raid") return null;
+  const title = plain(g.title);
+  let team = teams.teams.filter((t) => t.name.trim() && title.includes(plain(t.name))).sort((a, b) => b.name.length - a.name.length)[0];
+  const no = / team (\d+) /.exec(title);
+  if (!team && no) team = teams.teams.find((t) => plain(t.name).includes(` team ${no[1]} `)) || teams.teams.find((t) => t.id === no[1]);
+  team = team || teams.teams[0];
+  const man = / (\d+) ?man /.exec(title);
+  const size = man && Number(man[1]) >= 5 && Number(man[1]) <= 40 ? Number(man[1]) : team.size;
+  // a bigger or smaller raid than usual: healers grow with it, tanks stay
+  const healers = size === team.size ? team.healers : Math.round(team.healers * size / team.size);
+  return { team: team.id, name: team.name, size, tanks: team.tanks, healers };
+}
+
+// The raid planner has the same rules (lineup() in the audit page's index.html): change both.
+// Core first, always. Then tanks and healers up to the numbers wanted, then damage.
+// Within each step: raiders of this team, its bench, reserves, other teams; earlier sign-ups first.
+// Returns null when the team has no core: then the post has no seats.
+function seat(plan, teams, going) {
+  if (!plan || !Object.values(teams.chars).some((c) => c.team === plan.team && c.core)) return null;
+  const rank = (c) => !c || c.team === null ? 3 : c.team !== plan.team ? 4 : c.core ? 0 : c.main ? 1 : 2;
+  let rest = going.map((p, i) => {
+    const c = teams.chars[p.n.toLowerCase()];
+    return { p, i, k: rank(c), r: p.r || (c && c.r) || null };
+  }).sort((a, b) => a.k - b.k || a.i - b.i);
+  const seated = [];
+  const free = () => plan.size - seated.length;
+  const take = (f, max) => {
+    let n = 0;
+    rest = rest.filter((x) => {
+      if (n < max && free() > 0 && f(x)) { seated.push(x); n++; return false; }
+      return true;
+    });
+    return n;
+  };
+  take((x) => x.k === 0, 99);
+  const has = (r) => seated.filter((x) => x.r === r).length;
+  const open = [];
+  let spare = has("F");
+  for (const [r, want] of [["T", plan.tanks], ["H", plan.healers]]) {
+    let need = Math.max(0, want - has(r));
+    for (let k = 1; k <= 4 && need > 0; k++) {
+      need -= take((x) => x.k === k && x.r === r, need);
+      need -= take((x) => x.k === k && x.r === "F", need);
+    }
+    const cover = Math.min(spare, need);
+    spare -= cover;
+    need -= cover;
+    for (let i = 0; i < need; i++) open.push(r);
+  }
+  open.length = Math.min(open.length, free());
+  take((x) => x.r !== "T" && x.r !== "H", Math.max(0, free() - open.length));
+  const wait = rest.map((x) => Object.assign(x, {
+    why: x.k === 0 ? "every seat is taken by core raiders"
+      : x.r === "T" && has("T") >= plan.tanks ? "there are enough tanks"
+      : x.r === "H" && has("H") >= plan.healers ? "there are enough healers"
+      : free() > 0 ? "the open seats are held for " + [...new Set(open)].map((r) => (r === "T" ? "a tank" : "a healer")).join(" and ")
+      : "the raid is full",
+  })).sort((a, b) => a.k - b.k || a.i - b.i);
+  while (open.length < free()) open.push("D");
+  return { seated: seated.sort((a, b) => a.i - b.i), wait, open };
+}
+
+function seatsOf(ev, signups, teams) {
+  const plan = planOf(ev.gameObj, teams);
+  if (!plan) return null;
+  const L = seat(plan, teams, merge(ev.gameObj, signups, ev.saved).filter((p) => p.b === "going"));
+  return L && Object.assign(L, { plan });
+}
+
+// roster.json changed: bring the posts of upcoming raids up to date
+async function refreshPosts(env) {
+  try {
+    const teams = await getTeams(env, true);
+    if (!teams) return;
+    const mark = JSON.stringify(teams);
+    if (await getKv(env, "teamsPosted") === mark) return;
+    const now = Math.floor(Date.now() / 1000);
+    const rows = (await env.DB.prepare("SELECT key FROM events WHERE at > ? AND msg IS NOT NULL").bind(now - 3600).all()).results || [];
+    for (const row of rows) {
+      const ev = await getEvent(env, row.key);
+      if (ev && ev.msg && ev.gameObj.kind === "Raid") await publish(env, ev, teams, true);
+    }
+    await setKv(env, "teamsPosted", mark);
+  } catch (e) {
+    console.log("refreshPosts", e && e.message || e);
+  }
+}
+
+// Upcoming raids with everyone's answer, for the raid planner. Public: character names only.
+async function raids(env, ctx) {
+  const open = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+  const teams = await getTeams(env, true);
+  if (!teams) return json({ error: "TEAMS_URL isn't set on the bot, or that page doesn't answer." }, 503, open);
+  ctx.waitUntil(refreshPosts(env));
+  const now = Math.floor(Date.now() / 1000);
+  const rows = (await env.DB.prepare("SELECT key FROM events WHERE at > ? ORDER BY at").bind(now - 6 * 3600).all()).results || [];
+  const events = [];
+  for (const row of rows) {
+    const ev = await getEvent(env, row.key);
+    const plan = ev && !ev.gameObj.cancelled && planOf(ev.gameObj, teams);
+    if (!plan) continue;
+    events.push({ key: ev.key, title: ev.gameObj.title, at: ev.gameObj.at, team: plan.team, size: plan.size, tanks: plan.tanks, healers: plan.healers,
+      who: merge(ev.gameObj, await getSignups(env, ev.key), ev.saved).map((p) => ({ n: p.n, c: p.c, r: p.r, b: p.b })) });
+  }
+  return json({ events }, 200, open);
+}
+
+// -----------------------------------------------------------------------------
 // The post
 // -----------------------------------------------------------------------------
 function emojiSet(env) {
@@ -188,7 +382,7 @@ function merge(game, signups, saved) {
   return order.map((k) => map.get(k)).filter((p) => p.b !== "removed" && p.b !== "none");
 }
 
-function render(ev, signups, env) {
+function render(ev, signups, env, teams) {
   const g = ev.gameObj;
   const E = emojiSet(env);
   const now = Math.floor(Date.now() / 1000);
@@ -198,6 +392,8 @@ function render(ev, signups, env) {
   const stand = who.filter((p) => p.b === "standby");
   const out = who.filter((p) => p.b === "out");
   const at = g.at;
+  const L = g.cancelled ? null : seatsOf(ev, signups, teams);
+  const inRaid = L ? L.seated.map((x) => x.p) : going;
   const ci = (c) => (c && E.cls[c]) || E.role.none;
   const ri = (r) => (r && E.role[r]) || E.role.none;
 
@@ -207,13 +403,18 @@ function render(ev, signups, env) {
   const head = [];
   if (g.by) head.push(`👑 **${safe(g.by)}**`);
   head.push(`👥 **${going.length}** signed up`);
+  if (L) head.push(`🪑 **${L.seated.length}** of **${L.plan.size}** seats`);
   lines.push(head.join("   "));
   lines.push(`📅 <t:${at}:D>   🕗 <t:${at}:t>   ⏳ <t:${at}:R>`, "");
-  // class totals of everyone going: "🤎 2 Warriors   💗 3 Paladins"
-  const classes = CLASS_ORDER.concat([...new Set(going.map((p) => p.c).filter((c) => c && !CLASS_ORDER.includes(c)))]);
+  if (L) {
+    const need = [["T", "tank"], ["H", "healer"], ["D", "any damage"]].map(([r, l]) => [L.open.filter((x) => x === r).length, l]).filter((x) => x[0]);
+    if (need.length) lines.push("**Still open:** " + need.map(([n, l]) => `${n} ${l}${n > 1 && l !== "any damage" ? "s" : ""}`).join(", "), "");
+  }
+  // class totals of everyone going (with seats: everyone who has one): "🤎 2 Warriors   💗 3 Paladins"
+  const classes = CLASS_ORDER.concat([...new Set(inRaid.map((p) => p.c).filter((c) => c && !CLASS_ORDER.includes(c)))]);
   const totals = [];
   for (const c of classes) {
-    const n = going.filter((p) => p.c === c).length;
+    const n = inRaid.filter((p) => p.c === c).length;
     if (!n) continue;
     const name = CLASS_NAME[c] || c;
     totals.push(`${ci(c)} **${n}** ${n === 1 ? name : name + "s"}`);
@@ -221,23 +422,29 @@ function render(ev, signups, env) {
   if (totals.length) lines.push(totals.join("   "));
 
   // one column per role, numbered in sign-up order
-  const num = new Map(going.map((p, i) => [p, i + 1]));
-  const row = (p) => `\`${num.get(p)}\` ${ci(p.c)} ${safe(p.n)}`;
+  const place = new Map(inRaid.map((p, i) => [p, i + 1]));
+  const core = new Set(L ? L.seated.filter((x) => x.k === 0).map((x) => x.p) : []);
+  const roleOf = new Map(L ? L.seated.map((x) => [x.p, x.r]) : going.map((p) => [p, p.r]));
+  const row = (p) => `\`${place.get(p)}\` ${ci(p.c)} ${safe(p.n)}${core.has(p) ? " " + CORE_MARK : ""}`;
   const fields = [];
   for (const [r, label] of [["T", "Tanks"], ["H", "Healers"], [null], ["M", "Melee"], ["R", "Ranged"], [null]]) {
     if (!r) { fields.push({ name: "\u200b", value: "\u200b", inline: true }); continue; }
-    const list = going.filter((p) => p.r === r);
+    const list = inRaid.filter((p) => roleOf.get(p) === r);
     fields.push({ name: `${E.role[r]} ${label} (${list.length})`, inline: true,
       value: list.length ? cut(list.map(row).join("\n"), 1024) : "-" });
   }
   // players who fill whatever is needed, on a line of their own
-  const flex = going.filter((p) => p.r === "F");
+  const flex = inRaid.filter((p) => roleOf.get(p) === "F");
   fields.push({ name: `${E.role.F} Flex (${flex.length})`, inline: false,
     value: flex.length ? cut(flex.map(row).join("\n"), 1024) : "-" });
-  const noRole = going.filter((p) => !ROLE_NAME[p.r]);
+  const noRole = inRaid.filter((p) => !ROLE_NAME[roleOf.get(p)]);
   if (noRole.length) {
     fields.push({ name: `${E.role.none} No role picked (${noRole.length})`, inline: false,
       value: cut(noRole.map(row).join("\n"), 1024) });
+  }
+  if (L && L.wait.length) {
+    fields.push({ name: `Waitlist (${L.wait.length})`, inline: false,
+      value: cut(L.wait.map((x, i) => `\`${i + 1}\` ${ci(x.p.c)} ${safe(x.p.n)}${x.r ? " " + ri(x.r) : ""}`).join("\n"), 1024) });
   }
   for (const [label, list] of [["Tentative", tent], ["Standby", stand], ["Not coming", out]]) {
     if (!list.length) continue;
@@ -254,7 +461,7 @@ function render(ev, signups, env) {
     description: cut(lines.join("\n"), 4000),
     color: g.cancelled ? GREY : GOLD,
     fields,
-    footer: { text: "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Raids" },
+    footer: { text: (core.size ? `${CORE_MARK} Core raider: seated first\n` : "") + "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Raids" },
     timestamp: new Date().toISOString(),
   };
   const closed = g.cancelled || at < now - 3600;
@@ -301,8 +508,9 @@ async function discord(env, method, path, body) {
 }
 
 // post the event, or edit its post; a post deleted in Discord is posted again
-async function publish(env, ev) {
-  const msg = render(ev, await getSignups(env, ev.key), env);
+// (not with editOnly)
+async function publish(env, ev, teams, editOnly) {
+  const msg = render(ev, await getSignups(env, ev.key), env, teams);
   const now = Math.floor(Date.now() / 1000);
   // another request is posting this event right now (two syncs at once)
   const pending = /^pending:(\d+)$/.exec(ev.msg || "");
@@ -312,6 +520,7 @@ async function publish(env, ev) {
     if (res.ok) return "updated";
     if (res.status !== 404) throw new Error(`Discord said ${res.status}: ${await res.text()}`);
   }
+  if (editOnly) return "skipped";
   // claim the post first, so only one request makes it
   const claim = `pending:${now}`;
   const got = await env.DB.prepare("UPDATE events SET msg = ? WHERE key = ? AND msg IS ?").bind(claim, ev.key, ev.msg || null).run();
@@ -333,6 +542,7 @@ async function sync(body, env) {
   const now = Math.floor(Date.now() / 1000);
   const saved = Number(body.saved) || now;
   const result = { posted: [], updated: [], skipped: [], errors: [] };
+  const teams = await getTeams(env, true);
   let changed = new Set();
   if (Array.isArray(body.roster) && body.roster.length) {
     changed = await fillClasses(env, await saveRoster(env, body.roster), now);
@@ -354,7 +564,7 @@ async function sync(body, env) {
     }
     changed.delete(key);
     try {
-      const done = await publish(env, await getEvent(env, key));
+      const done = await publish(env, await getEvent(env, key), teams);
       result[done].push(e.title);
     } catch (err) {
       result.errors.push(`${e.title}: ${err.message}`);
@@ -365,7 +575,7 @@ async function sync(body, env) {
     const ev = await getEvent(env, key);
     if (!ev || !ev.msg) continue;
     try {
-      result[await publish(env, ev)].push(ev.gameObj.title);
+      result[await publish(env, ev, teams)].push(ev.gameObj.title);
     } catch (err) {
       result.errors.push(`${ev.gameObj.title}: ${err.message}`);
     }
@@ -437,14 +647,25 @@ async function apply(env, key, uid, user, act) {
   else if (act === "remove") status = "removed";
   else return null;
   await env.DB.prepare(
-    `INSERT INTO signups (key, user, char, class, role, status, t) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO signups (key, user, char, class, role, status, t, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (key, user) DO UPDATE SET char = excluded.char, class = excluded.class,
-       role = COALESCE(excluded.role, signups.role), status = excluded.status, t = excluded.t`
-  ).bind(key, uid, user.char, user.class || null, role, status, now).run();
+       role = COALESCE(excluded.role, signups.role), status = excluded.status, t = excluded.t,
+       since = CASE WHEN signups.status = 'going' AND excluded.status = 'going' THEN COALESCE(signups.since, signups.t) ELSE excluded.since END`
+  ).bind(key, uid, user.char, user.class || null, role, status, now, now).run();
   if (status === "removed") return "You're off **{t}**.";
   const r = await env.DB.prepare("SELECT role FROM signups WHERE key = ? AND user = ?").bind(key, uid).first();
   const roleText = r && r.role ? ` (${ROLE_NAME[r.role]})` : "";
   return `**${safe(user.char)}** is ${STATUS_TEXT[status]}${roleText} for **{t}**.`;
+}
+
+// "You have a seat." / "You're number 2 on the waitlist: ..."; nothing without seats
+function seatText(ev, signups, teams, char) {
+  const L = seatsOf(ev, signups, teams);
+  if (!L) return "";
+  const n = char.toLowerCase();
+  if (L.seated.some((x) => x.p.n.toLowerCase() === n)) return "\nYou have a seat right now.";
+  const at = L.wait.findIndex((x) => x.p.n.toLowerCase() === n);
+  return at < 0 ? "" : `\nYou're number ${at + 1} on the waitlist: ${L.wait[at].why}. If a seat opens up for you, the post shows it.`;
 }
 
 async function interactions(req, env, ctx) {
@@ -475,8 +696,10 @@ async function interactions(req, env, ctx) {
       }
     }
     const text = await apply(env, key, uid, user, act);
-    ctx.waitUntil(followup(i, (text || "Done.").replace("{t}", safe(g.title)) + "\nNot you? Use **Change character**."));
-    return json({ type: 7, data: render(ev, await getSignups(env, key), env) });
+    const list = await getSignups(env, key);
+    const teams = await getTeams(env, false);
+    ctx.waitUntil(followup(i, (text || "Done.").replace("{t}", () => safe(g.title)) + seatText(ev, list, teams, user.char) + "\nNot you? Use **Change character**."));
+    return json({ type: 7, data: render(ev, list, env, teams) });
   }
 
   // character pop-up sent
@@ -493,16 +716,19 @@ async function interactions(req, env, ctx) {
     if (!hit) text += " I couldn't find that name in the guild roster, so there's no class icon yet. If the spelling is right, it fills in by itself once the roster has you; if not, use **Change character**.";
     if (act !== "none" && !g.cancelled && g.at >= now - 3600) {
       const done = await apply(env, key, uid, user, act);
-      if (done) text += "\n" + done.replace("{t}", safe(g.title));
+      if (done) text += "\n" + done.replace("{t}", () => safe(g.title));
     }
+    const list = await getSignups(env, key);
+    const teams = await getTeams(env, false);
+    if (act !== "none") text += seatText(ev, list, teams, user.char);
     ctx.waitUntil(followup(i, text));
-    return json({ type: 7, data: render(ev, await getSignups(env, key), env) });
+    return json({ type: 7, data: render(ev, list, env, teams) });
   }
   return ephemeral("Unknown button.");
 }
 
 function channel(env) { return String(env.CHANNEL_ID || "").replace(/\D/g, ""); }
 
-function json(obj) {
-  return new Response(JSON.stringify(obj), { headers: { "Content-Type": "application/json" } });
+function json(obj, status, extra) {
+  return new Response(JSON.stringify(obj), { status: status || 200, headers: Object.assign({ "Content-Type": "application/json" }, extra) });
 }

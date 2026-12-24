@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.2",
+        improved = {
+            "Discord sign-up bot: with raid teams set up, the post gives core raiders their seat first, then the tanks and healers still needed, then damage. Everyone else is on a waitlist.",
+        },
+    },
     { version = "1.9.1",
         improved = {
             "The shopping list shows auction prices if you have Auctionator or TradeSkillMaster, per item and for the whole list.",

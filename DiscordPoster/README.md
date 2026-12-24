@@ -29,6 +29,7 @@ Two parts:
    - `CHANNEL_ID` (Text): the raid channel ID
    - `SYNC_KEY` (Secret): make up a long password (20+ letters and numbers). The PC script needs the same one.
    - `PING_ROLE_ID` (Text, optional): the role to ping on new events
+   - `TEAMS_URL` (Text, optional): see Raid teams and seats below
 6. Copy the Worker's address from its overview page, like `https://guildhall-bot.yourname.workers.dev`. Open it in a browser: it should say "Cys's Guild Hall sign-up bot is running."
 
 ## 3. Connect Discord to the bot
@@ -50,6 +51,15 @@ Settings live in `%APPDATA%\CysGuildHall\discord-config.json`. Run `Start Discor
 - **Who wins:** someone who answers both in game and in Discord gets whichever answer is newer.
 - **In game:** Discord sign-ups show in "Who is coming" as "Discord" (or "Discord: tentative" / "Discord: can't come") after your next /reload or login. They don't go into the game's own calendar. Raids > Invite + groups shows when the poster last checked.
 - **Cancel:** deleting the event in Guild Hall marks the post Cancelled and turns off its buttons.
+
+## Raid teams and seats (optional)
+
+This part works together with a raid audit page (a separate GitHub Pages site with a `roster.json`). Add a Text variable `TEAMS_URL` with the address of that file, like `https://yourname.github.io/your-audit-page/roster.json`.
+
+- Posts of raids then give out seats: core raiders of the team first, then the tanks and healers still needed, then damage. Earlier sign-ups go first within each step. Everyone else is on the waitlist.
+- The team comes from the event's title ("team 2" or the team's name), else the first team. "25 man" in the title changes the size.
+- A team without core raiders gets the normal post.
+- The audit page's raid planner reads the sign-ups from the bot's address plus `/raids`. That list is public and holds character names, never Discord accounts.
 
 ## Your own class and role icons
 

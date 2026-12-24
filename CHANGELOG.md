@@ -2,6 +2,13 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.2
+- **Discord sign-up bot: seats for raid teams** (optional). Connected to a raid audit page (`TEAMS_URL`), the post gives out the seats of a raid: core raiders of the team first, then the tanks and healers still needed, then damage. Everyone else is on a waitlist, and the post says what is still open.
+  - The bot tells you after a click whether you have a seat or where you are on the waitlist. Changing your role keeps your place in line.
+  - Put "team 2" or "25 man" in the event's title for another team or size. Without core raiders the post looks as before.
+  - The raid planner on the audit page can read the sign-ups from the bot.
+  - Paste the new `DiscordPoster/worker.js` into Cloudflare and deploy it: updating the addon doesn't update the bot.
+
 ## 1.9.1
 - **Shopping list prices** now also come from Auctionator or TradeSkillMaster, whichever you have. The line at the bottom says where they are from.
 
