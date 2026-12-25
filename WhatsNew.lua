@@ -11,6 +11,13 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.6",
+        improved = {
+            "Members page: professions have a skill bar that turns gold at 300, main professions come first, and alts are sorted by level. Hover the seal beside a name for their Guild Hall version.",
+            "Crafters page: the same skill bars and icons, and the card scrolls to show every profession of every alt.",
+            "The shopping list opens beside the Guild Hall window, no longer behind it.",
+        },
+    },
     { version = "1.9.5",
         improved = {
             "Raids page: with raid teams set up, it shows who has a seat. Core raiders have a star, held seats are marked, and the rest are on a Waitlist line. Under your own answer you see if you have a seat or your place on the waitlist.",

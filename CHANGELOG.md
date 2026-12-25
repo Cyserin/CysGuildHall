@@ -2,6 +2,13 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.6
+- **Members page, tidier card.** Every profession has a skill bar that turns gold at 300, main professions come before Cooking, First Aid and Fishing, and alts are sorted by level.
+  - Hover the seal beside a name to see which version of Guild Hall they run. That line is gone from the card, so more alts fit without scrolling.
+  - Long zone names have more room in the list.
+- **Crafters page**: the card has the same skill bars, with profession and class icons, and it scrolls instead of leaving out the last professions.
+- **Shopping list**: it opens beside the Guild Hall window and no longer ends up behind it. You can still drag it away.
+
 ## 1.9.5
 - **The Raids page shows the seats of your raid teams**, like the Discord post does (optional, with the Discord sign-up bot connected to a raid audit page).
   - Core raiders have a star, a tentative one's held seat shows in their role, and everyone without a seat is on a Waitlist line with their place.

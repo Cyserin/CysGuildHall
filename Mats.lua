@@ -404,7 +404,7 @@ local function BuildShop()
     local T = S.T()
     shop = CreateFrame("Frame", "CysGuildHallShop", UIParent)
     shop:SetWidth(SHOP_W)
-    shop:SetFrameStrata("HIGH")
+    shop:SetFrameStrata("DIALOG")   -- never behind the Guild Hall window (HIGH)
     shop:SetClampedToScreen(true)
     shop:SetMovable(true)
     shop:EnableMouse(true)
@@ -513,6 +513,18 @@ local function Place()
     if AHOpen() then
         shop:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPRIGHT", 4, 0)
         shop.docked = true
+        return
+    end
+    -- beside the Guild Hall window: on the right, or on the left when only that side has room
+    local win = CysGuildHallFrame
+    if win and win:IsShown() and win:GetLeft() then
+        local k, w = win:GetEffectiveScale(), shop:GetWidth() * shop:GetEffectiveScale() + 6
+        local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale()
+        if win:GetRight() * k + w > screen and win:GetLeft() * k >= w then
+            shop:SetPoint("TOPRIGHT", win, "TOPLEFT", -4, 0)
+        else
+            shop:SetPoint("TOPLEFT", win, "TOPRIGHT", 4, 0)
+        end
         return
     end
     local pos = GH.db.settings.shopPos

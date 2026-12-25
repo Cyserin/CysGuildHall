@@ -14,10 +14,12 @@ GH.RosterPanel = UI
 
 local SOFT = { 0.84, 0.77, 0.62, 1 }
 local LIST_W, ROWS, ROW_H = 300, 13, 28      -- same list as on Crafting
-local NAME_W = 136                         -- room for a name in the list
+local NAME_W = 130                         -- room for a name in the list
 local CARD_TOP, CARD_H = 62, 23             -- lines of the member card
 -- small gold "GH" coin: the full seal is too detailed to read at row size
 local LOGO = "Interface\\AddOns\\CysGuildHall\\Media\\Mark"
+local BAR_W = 84                           -- skill bar of a profession
+local GOLD = { 1, 0.82, 0 }
 local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"
 local PROF_ICON = {
     [164] = 136241, [165] = 133611, [171] = 136240, [182] = 136246, [186] = 136248, [197] = 136249,
@@ -56,9 +58,54 @@ local function ZoneOf(p)
     return e and e.zone ~= "" and e.zone or nil
 end
 
+-- professions first (highest skill on top), then Cooking, First Aid and Fishing
+local SECOND = { [185] = 1, [129] = 2, [356] = 3 }
+local SKILL_MAX = 300
+local function SortProfs(pids, skill)
+    table.sort(pids, function(a, b)
+        local x, y = SECOND[a] or 0, SECOND[b] or 0
+        if x ~= y then return x < y end
+        x, y = skill(a) or 0, skill(b) or 0
+        if x ~= y then return x > y end
+        return a < b
+    end)
+end
+
 local function ProfIcon(pid)
     return PROF_ICON[pid] or 134400
 end
+
+-- "recipes [skill bar] skill" at the right end of a profession line, here and on Crafters.
+-- Set(line of a profession: s, m = skill and maximum, n = recipes), or nil to hide it
+local function SkillBar(row, inset)
+    local b = {}
+    b.skill = S.Text(row, 12, SOFT, "RIGHT")
+    b.skill:SetPoint("RIGHT", -inset, 0)
+    b.track = S.Tex(row, "ARTWORK", { 1, 1, 1, 0.08 })
+    b.track:SetSize(BAR_W, 5)
+    b.track:SetPoint("RIGHT", -inset - 64, 0)
+    b.fill = S.Tex(row, "OVERLAY", GOLD)
+    b.fill:SetHeight(5)
+    b.fill:SetPoint("LEFT", b.track, "LEFT")
+    b.count = S.Text(row, 12, { 0.70, 0.65, 0.55, 1 }, "RIGHT")
+    b.count:SetPoint("RIGHT", b.track, "LEFT", -12, 0)
+    function b.Set(s, m, n)
+        b.track:SetShown(s ~= nil)
+        b.fill:SetShown(s ~= nil and s > 0)
+        if not s then b.skill:SetText(""); b.count:SetText(""); return end
+        m, n = m or 0, n or 0
+        local part = math.min(1, s / math.max(SKILL_MAX, m))
+        local c = part >= 1 and GOLD or S.T().brand
+        b.fill:SetWidth(math.max(1, BAR_W * part))
+        b.fill:SetColorTexture(c[1], c[2], c[3], part >= 1 and 1 or 0.75)
+        c = part >= 1 and GOLD or SOFT
+        b.skill:SetTextColor(c[1], c[2], c[3])
+        b.skill:SetText(m > 0 and ("%d / %d"):format(s, m) or tostring(s))
+        b.count:SetText(n > 0 and (n .. (n == 1 and " recipe" or " recipes")) or "")
+    end
+    return b
+end
+UI.SkillBar, UI.SortProfs = SkillBar, SortProfs
 
 local function LastText(e)
     if e.online then return "|cff4fd66bOnline|r" end
@@ -124,10 +171,7 @@ local function Build(grouped)
             end
             p.pids = {}
             for pid in pairs(pids) do p.pids[#p.pids + 1] = pid end
-            table.sort(p.pids, function(a, b)
-                if pids[a] ~= pids[b] then return pids[a] > pids[b] end
-                return a < b
-            end)
+            SortProfs(p.pids, function(pid) return pids[pid] end)
             p.ver = Version(p.full)
             if not p.ver then for _, a in ipairs(p.alts) do p.ver = p.ver or Version(a) end end
             players[#players + 1] = p
@@ -397,17 +441,12 @@ local function ProfLines(out, full, indent)
     local pr = Profs(full)
     local pids = {}
     for pid in pairs(pr or {}) do pids[#pids + 1] = pid end
-    table.sort(pids, function(a, b)
-        local x, y = pr[a].s or 0, pr[b].s or 0
-        if x ~= y then return x > y end
-        return a < b
-    end)
+    SortProfs(pids, function(pid) return pr[pid].s end)
     for _, pid in ipairs(pids) do
         local x = pr[pid]
         local n = x.r and #x.r or 0
         out[#out + 1] = { k = "prof", pid = pid, indent = indent, name = GH.ProfName(pid), spec = GH.Prof.SpecName and GH.Prof.SpecName(x.x),
-            skill = (x.m and x.m > 0) and ("%d / %d"):format(x.s or 0, x.m) or tostring(x.s or 0),
-            recipes = n > 0 and (n .. (n == 1 and " recipe" or " recipes")) or "" }
+            s = x.s or 0, m = x.m or 0, n = n }
     end
     return #pids, pids
 end
@@ -425,7 +464,8 @@ local function CardLines(p)
         if h.note then out[#out + 1] = { k = "note", name = "History note", text = h.note } end
         if h.ban then out[#out + 1] = { k = "note", name = "Do not invite", text = "|cffff6060" .. ((h.ban.why or "") ~= "" and h.ban.why or "Yes") .. "|r" } end
     end
-    out[#out + 1] = { k = "note", name = "Guild Hall", text = p.ver and (p.ver == "?" and "Yes" or "Version " .. p.ver) or "|cffb3a78cDoesn't run it|r" }
+    -- who runs it has the seal beside the name (hover it for the version)
+    if not p.ver then out[#out + 1] = { k = "note", name = "Guild Hall", text = "|cffb3a78cDoesn't run it|r" } end
     out[#out + 1] = { k = "head", name = "Professions" }
     if ProfLines(out, p.full) == 0 then
         out[#out + 1] = { k = "info", text = not p.ver and "They show for members who run Cys's Guild Hall."
@@ -433,11 +473,13 @@ local function CardLines(p)
     end
     if #p.alts > 0 then
         out[#out + 1] = { k = "head", name = ("Alts  |cffd6c49e%d|r"):format(#p.alts) }
-        -- the ones with professions first
+        -- the ones with professions first, then by level
         local alts, has = {}, {}
         for i, a in ipairs(p.alts) do alts[i] = a; has[a] = next(Profs(a) or {}) ~= nil end
         table.sort(alts, function(a, b)
             if has[a] ~= has[b] then return has[a] end
+            local x, y = (GH.roster[a] or {}).level or 0, (GH.roster[b] or {}).level or 0
+            if x ~= y then return x > y end
             return a < b
         end)
         local q = state.query:lower()
@@ -480,6 +522,7 @@ local function PaintCard()
             for _, t in ipairs(r.prof) do t:Hide() end
             local left = 0
             r.mid:SetText("")
+            r.skill.Set(k == "prof" and x.s or nil, x.m, x.n)
             r.right:SetText("")
             r.right:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
             r.text:SetTextColor(T.text[1], T.text[2], T.text[3])
@@ -499,7 +542,6 @@ local function PaintCard()
                 r.icon:SetTexture(ProfIcon(x.pid))
                 r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
                 r.text:SetText(x.name .. (x.spec and ("  |cff9cc4ff" .. x.spec .. "|r") or ""))
-                r.right:SetText((x.recipes ~= "" and ("|cffb3a78c" .. x.recipes .. "|r     ") or "") .. x.skill)
             elseif k == "alt" then
                 left = 20
                 SetClassIcon(r.icon, x.e.class)
@@ -539,11 +581,12 @@ local function PaintDetail(p)
     SetClassIcon(d.cls, e.class)
     d.name:SetText("|cff" .. ClassHex(e.class) .. GH.Short(p.full) .. "|r")
     d.logo:SetShown(p.ver and true or false)
+    d.logo.ver = p.ver
     d.sub:SetText(("Level %d"):format(e.level or 0) .. (e.rankName and ("  -  " .. e.rankName) or ""))
     if p.online then
         local where = ZoneOf(p)
         local who = p.onChar ~= p.full and (" on " .. GH.Short(p.onChar)) or ""
-        d.where:SetText("|cff58d873Online|r" .. who .. (where and ("  |cffd6c49e" .. where .. "|r") or ""))
+        d.where:SetText("|cff58d873Online|r" .. who .. (where and ((who ~= "" and ", in " or " in ") .. "|cffd6c49e" .. where .. "|r") or ""))
     else
         local t = LastText({ lastH = p.lastH })
         d.where:SetText(t ~= "" and ("Last on " .. t .. " ago") or "Offline")
@@ -728,16 +771,16 @@ function UI.Build(frame)
         r.sel:Hide()
         r.cls = r:CreateTexture(nil, "ARTWORK")
         r.cls:SetSize(18, 18)
-        r.cls:SetPoint("LEFT", 8, 0)
+        r.cls:SetPoint("LEFT", 7, 0)
         r.last = S.Text(r, 11, SOFT, "RIGHT")
-        r.last:SetPoint("RIGHT", -8, 0)
-        r.last:SetWidth(84)
+        r.last:SetPoint("RIGHT", -6, 0)
+        r.last:SetWidth(96)
         r.last:SetWordWrap(false)
         r.lvl = S.Text(r, 12, T.text, "RIGHT")
         r.lvl:SetPoint("RIGHT", r.last, "LEFT", -4, 0)
         r.lvl:SetWidth(20)
         r.name = S.Text(r, 13, T.text)
-        r.name:SetPoint("LEFT", 32, 0)
+        r.name:SetPoint("LEFT", 30, 0)
         r.alts = S.Text(r, 12, SOFT)
         r.alts:SetPoint("LEFT", r.name, "RIGHT", 6, 0)
         r.name:SetWordWrap(false)
@@ -792,15 +835,29 @@ function UI.Build(frame)
     d.name = S.Text(body, 15, T.text)
     d.name:SetPoint("TOPLEFT", d.cls, "TOPRIGHT", 10, 0)
     d.name:SetWordWrap(false)
-    d.logo = body:CreateTexture(nil, "ARTWORK")
+    d.logo = CreateFrame("Frame", nil, body)
     d.logo:SetSize(16, 16)
     d.logo:SetPoint("LEFT", d.name, "RIGHT", 6, 0)
-    d.logo:SetTexture(LOGO)
+    local seal = d.logo:CreateTexture(nil, "ARTWORK")
+    seal:SetAllPoints()
+    seal:SetTexture(LOGO)
+    d.logo:EnableMouse(true)
+    d.logo:SetScript("OnEnter", function(s)
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText("Runs Cys's Guild Hall", 1, 0.82, 0)
+        if s.ver and s.ver ~= "?" then GameTooltip:AddLine("Version " .. s.ver, 0.84, 0.77, 0.62) end
+        GameTooltip:Show()
+    end)
+    d.logo:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local line = S.Tex(body, "ARTWORK", T.line)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 12, -56)
+    line:SetPoint("TOPRIGHT", -12, -56)
     d.sub = S.Text(body, 12, SOFT)
     d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -5)
     d.where = S.Text(body, 11, SOFT, "RIGHT")
     d.where:SetPoint("TOPRIGHT", -12, -38)
-    d.where:SetWidth(230)
+    d.where:SetWidth(260)
     d.where:SetWordWrap(false)
 
     -- whisper the player (their online character)
@@ -836,6 +893,7 @@ function UI.Build(frame)
         r.icon:SetSize(18, 18)
         r.right = S.Text(r, 12, SOFT, "RIGHT")
         r.right:SetPoint("RIGHT", -6, 0)
+        r.skill = SkillBar(r, 6)
         r.text = S.Text(r, 12, T.text)
         r.text:SetWordWrap(false)
         r.mid = S.Text(r, 12, T.text)

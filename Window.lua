@@ -2327,9 +2327,25 @@ local function BuildCrafter()
     local p = CreateFrame("Frame", nil, frame.detail.panel)
     p:SetAllPoints()
     p:Hide()
+    p.off = 0
+    p:EnableMouseWheel(true)
+    p:SetScript("OnMouseWheel", function(_, delta)
+        p.off = math.max(0, math.min(p.max or 0, p.off - delta * 2))
+        PaintCrafter()
+    end)
+    p.sb = S.ScrollBar(p, function(off) p.off = off; PaintCrafter() end)
+    p.sb:SetPoint("TOPRIGHT", -5, -62)
+    p.sb:SetPoint("BOTTOMRIGHT", -5, 32)
     frame.crDetail = p
-    p.name = S.Text(p, 14, T.text)
-    p.name:SetPoint("TOPLEFT", 14, -14)
+    p.cls = p:CreateTexture(nil, "ARTWORK")
+    p.cls:SetSize(36, 36)
+    p.cls:SetPoint("TOPLEFT", 12, -12)
+    local line = S.Tex(p, "ARTWORK", T.line)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 12, -56)
+    line:SetPoint("TOPRIGHT", -12, -56)
+    p.name = S.Text(p, 15, T.text)
+    p.name:SetPoint("TOPLEFT", p.cls, "TOPRIGHT", 10, 0)
     p.name:SetWordWrap(false)
     p.sub = S.Text(p, 11, SOFT)
     p.sub:SetPoint("TOPLEFT", p.name, "BOTTOMLEFT", 0, -4)
@@ -2343,21 +2359,28 @@ local function BuildCrafter()
     for i = 1, CR_LINES do
         local l = CreateFrame("Button", nil, p)
         l:SetHeight(LINE_H)
-        l:SetPoint("TOPLEFT", 12, -58 - (i - 1) * LINE_H)
-        l:SetPoint("RIGHT", p, "RIGHT", -12, 0)
+        l:SetPoint("TOPLEFT", 12, -62 - (i - 1) * LINE_H)
+        l:SetPoint("RIGHT", p, "RIGHT", -18, 0)
         l.hl = S.Tex(l, "BACKGROUND", T.cardHover)
         l.hl:SetAllPoints()
         l.hl:Hide()
         l.text = S.Text(l, 12, T.text)
         l.text:SetPoint("LEFT", 4, 0)
         l.right = S.Text(l, 11, SOFT, "RIGHT")
-        l.right:SetPoint("RIGHT", -4, 0)
+        l.right:SetPoint("RIGHT", -6, 0)
+        l.icon = l:CreateTexture(nil, "ARTWORK")
+        l.icon:SetSize(18, 18)
+        l.band = S.Tex(l, "BACKGROUND", { 1, 1, 1, 0.025 })
+        l.band:SetPoint("TOPLEFT", 0, -1)
+        l.band:SetPoint("BOTTOMRIGHT", 0, 1)
+        l.skill = GH.RosterPanel.SkillBar(l, 6)
         l:SetScript("OnEnter", function(b)
             if not b.pid then return end
             b.hl:Show()
             GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
             GameTooltip:SetText(GH.ProfName(b.pid), 1, 1, 1)
             GameTooltip:AddLine("Click to browse the guild's " .. GH.ProfName(b.pid) .. " crafts on the Crafting tab.", SOFT[1], SOFT[2], SOFT[3], true)
+            GameTooltip:AddLine("The skill is from the last time they opened that profession.", SOFT[1], SOFT[2], SOFT[3], true)
             GameTooltip:Show()
         end)
         l:SetScript("OnLeave", function(b) b.hl:Hide(); GameTooltip:Hide() end)
@@ -2383,7 +2406,7 @@ function PaintCrafter()
     local sel = state.crafter
     if not (p and g and sel and g.members[sel]) then return false end
     local T = S.T()
-    -- the player's characters with professions: main first, then alts by name
+    -- the player's characters with professions: main first, then alts by level
     local group = GH.db.settings.altGroup and next(GH.altMain)
     local key = GH.MainOf(sel) or GH.RosterName(sel)
     local chars = {}
@@ -2396,10 +2419,14 @@ function PaintCrafter()
     table.sort(chars, function(a, b)
         local am, bm = GH.RosterName(a) == key, GH.RosterName(b) == key
         if am ~= bm then return am end
+        local x, y = (GH.RosterEntry(a) or {}).level or 0, (GH.RosterEntry(b) or {}).level or 0
+        if x ~= y then return x > y end
         return a < b
     end)
     local headName = (group and #chars > 1) and key or sel
     p.name:SetText(ColorName(headName))
+    local RP = GH.RosterPanel
+    RP.SetClassIcon(p.cls, (GH.RosterEntry(headName) or GH.RosterEntry(sel) or {}).class)
     local wt
     for _, n in ipairs(chars) do if GH.IsOnline(n) then wt = n; break end end
     p.whisper.target = wt
@@ -2408,42 +2435,51 @@ function PaintCrafter()
     if #chars > 1 then sub = ("%d characters with professions"):format(#chars) .. (wt and ("  -  |cff4fd66b" .. GH.Short(wt) .. " online|r") or "")
     elseif GH.MainOf(sel) and GH.RosterName(sel) ~= key then sub = sub .. "  |cffd6c49ealt of " .. GH.Short(key) .. "|r" end
     p.sub:SetText(sub)
-    local i = 0
-    local function Line(text, right, pid, r, gg, b)
-        i = i + 1
-        local l = p.lines[i]
-        if not l then return end
-        l:Show()
-        l.pid = pid
-        l:EnableMouse(pid and true or false)
-        l.text:ClearAllPoints()
-        l.text:SetPoint("LEFT", pid and 14 or 4, 0)
-        l.text:SetPoint("RIGHT", l.right, "LEFT", -6, 0)
-        l.text:SetText(text)
-        l.text:SetTextColor(r, gg, b)
-        l.right:SetText(right or "")
-    end
+    local lines = {}
     for _, n in ipairs(chars) do
         if #chars > 1 then
             local tag = GH.RosterName(n) == key and "main" or "alt"
-            Line(ColorName(n) .. "  |cffd6c49e" .. tag .. "|r", GH.IsOnline(n) and "|cff4fd66bonline|r" or "", nil, 1, 1, 1)
+            local re = GH.RosterEntry(n) or {}
+            lines[#lines + 1] = { text = ColorName(n) .. "  |cffd6c49e" .. tag .. "|r" .. (re.level and ("   |cffb3a78cLevel " .. re.level .. "|r") or ""),
+                class = re.class or "", right = GH.IsOnline(n) and "|cff58d873Online|r" or "" }
         end
-        local list = {}
-        for pid, pr in pairs(g.members[n].profs) do list[#list + 1] = { pid = pid, s = pr.s or 0, m = pr.m or 0, r = #(pr.r or {}), x = pr.x } end
-        table.sort(list, function(a, b)
-            if a.s ~= b.s then return a.s > b.s end
-            return GH.ProfName(a.pid) < GH.ProfName(b.pid)
-        end)
-        for _, e in ipairs(list) do
-            local full = e.m > 0 and e.s >= e.m
-            local skill = (full and "|cff58d873" or "|cfff4f1ea") .. e.s .. "|r" .. (e.m > 0 and ("|cffb3a78c / " .. e.m .. "|r") or "")
-            local rec = e.r > 0 and ("|cffb3a78c%d recipe%s|r   "):format(e.r, e.r == 1 and "" or "s") or ""
-            Line(GH.ProfName(e.pid) .. SpecTag(e.x), rec .. skill, e.pid, T.text[1], T.text[2], T.text[3])
+        local pr, pids = g.members[n].profs, {}
+        for pid in pairs(pr) do pids[#pids + 1] = pid end
+        RP.SortProfs(pids, function(pid) return pr[pid].s end)
+        for _, pid in ipairs(pids) do
+            local e = pr[pid]
+            lines[#lines + 1] = { pid = pid, text = GH.ProfName(pid) .. SpecTag(e.x), s = e.s or 0, m = e.m, n = #(e.r or {}) }
         end
     end
-    for j = i + 1, CR_LINES do p.lines[j]:Hide(); p.lines[j].pid = nil end
-    local more = i > CR_LINES and ("+%d more not shown.  "):format(i - CR_LINES) or ""
-    p.foot:SetText(more .. "Click a profession to browse its crafts. Skill is from their last profession window read.")
+    if p.of ~= sel then p.of, p.off = sel, 0 end
+    p.max = math.max(0, #lines - CR_LINES)
+    p.off = math.min(p.off, p.max)
+    p.sb:Update(p.off, p.max, CR_LINES, math.max(1, #lines))
+    for i, l in ipairs(p.lines) do
+        local x = lines[p.off + i]
+        l:SetShown(x and true or false)
+        l.pid = x and x.pid
+        if x then
+            l:EnableMouse(x.pid and true or false)
+            l.band:SetShown(not x.pid)
+            local left = x.pid and #chars > 1 and 24 or 2
+            if x.pid then
+                l.icon:SetTexture(RP.ProfIcon(x.pid))
+                l.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                l.icon:Show()
+            else
+                RP.SetClassIcon(l.icon, x.class)
+            end
+            l.icon:ClearAllPoints()
+            l.icon:SetPoint("LEFT", left, 0)
+            l.text:ClearAllPoints()
+            l.text:SetPoint("LEFT", left + 24, 0)
+            l.text:SetText(x.text)
+            l.right:SetText(x.right or "")
+            l.skill.Set(x.s, x.m, x.n)
+        end
+    end
+    p.foot:SetText("Click a profession to browse its crafts.")
     p:Show()
     return true
 end
