@@ -242,7 +242,8 @@ function planOf(g, teams) {
   return { team: team.id, name: team.name, size, tanks: team.tanks, healers };
 }
 
-// The raid planner has the same rules (lineup() in the audit page's index.html): change both.
+// Same rules in the raid planner (lineup() in the audit page's index.html) and in Guild Hall
+// (Seats() in RaidInvite.lua): change all three.
 // Core first, always. Then tanks and healers up to the numbers wanted, then damage.
 // Within each step: raiders of this team, its bench, reserves, other teams; earlier sign-ups first.
 // Returns null when the team has no core: then the post has no seats.
@@ -591,13 +592,27 @@ async function sync(body, env) {
 async function allSignups(env) {
   const since = Math.floor(Date.now() / 1000) - 2 * 86400;
   const r = await env.DB.prepare(
-    "SELECT s.key, s.char, s.class, s.role, s.status, s.t FROM signups s JOIN events e ON e.key = s.key WHERE e.at > ? ORDER BY s.t"
+    "SELECT s.key, s.char, s.class, s.role, s.status, s.t, s.since FROM signups s JOIN events e ON e.key = s.key WHERE e.at > ? ORDER BY s.t"
   ).bind(since).all();
   const events = {};
   for (const s of r.results || []) {
-    (events[s.key] = events[s.key] || []).push({ n: s.char, c: s.class, r: s.role, b: s.status, t: s.t });
+    (events[s.key] = events[s.key] || []).push({ n: s.char, c: s.class, r: s.role, b: s.status, t: s.t, o: s.since || s.t });
   }
-  return { events };
+  return { events, teams: await seatRules(env, since) };
+}
+
+// For Guild Hall's Invite + groups: who is on which team, and the size of every raid.
+// It gives out the seats itself (Seats() in RaidInvite.lua, the same rules as seat() here).
+async function seatRules(env, since) {
+  const teams = await getTeams(env, false);
+  if (!teams) return null;
+  const plans = {};
+  const rows = (await env.DB.prepare("SELECT key, game FROM events WHERE at > ?").bind(since).all()).results || [];
+  for (const row of rows) {
+    const plan = planOf(JSON.parse(row.game || "{}"), teams);
+    if (plan) plans[row.key] = plan;
+  }
+  return { chars: teams.chars, plans };
 }
 
 // -----------------------------------------------------------------------------
@@ -733,5 +748,5 @@ async function interactions(req, env, ctx) {
 function channel(env) { return String(env.CHANNEL_ID || "").replace(/\D/g, ""); }
 
 function json(obj, status, extra) {
-  return new Response(JSON.stringify(obj), { status: status || 200, headers: Object.assign({ "Content-Type": "application/json" }, extra) });
+  return new Response(JSON.stringify(obj), { status: status || 200, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8" }, extra) });
 }

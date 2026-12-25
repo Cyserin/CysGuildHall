@@ -28,6 +28,7 @@ local function First(full) return GH.Short(full):match("^%S+") or GH.Short(full)
 
 local function Msg(text, bad)
     if not panel then return end
+    panel.said = text ~= nil and text ~= ""
     panel.msg:SetText(text or "")
     local c = bad and { 1, 0.38, 0.38 } or SOFT
     panel.msg:SetTextColor(c[1], c[2], c[3])
@@ -90,7 +91,23 @@ end
 -- The people of the picked event
 --------------------------------------------------------------------------------
 local WHO = { { "going", "Everyone going" }, { "tent", "Going + tentative" }, { "all", "Going, tentative, standby" } }
-local function WhoMode() return GH.db.settings.invWho or "going" end
+local WHO_SEATS = { { "going", "Everyone with a seat" }, { "tent", "Fill with tentative" }, { "all", "Fill with standby too" },
+    { "every", "Everyone going" } }
+
+-- Seats of this raid, from the raid audit page over the Discord bot and the PC poster
+-- (CysGuildHall_RaidTeams in DiscordSignups.lua): plan, characters; nil without core raiders
+local function SeatPlan()
+    local t = _G.CysGuildHall_RaidTeams
+    local plan = type(t) == "table" and type(t.plans) == "table" and type(t.chars) == "table" and state.key and t.plans[state.key]
+    if not plan or (plan.size or 0) < 1 then return nil end
+    for _, c in pairs(t.chars) do if c.core and c.team == plan.team then return plan, t.chars end end
+end
+
+local function WhoMode()
+    local mode = GH.db.settings.invWho or "going"
+    if mode == "every" and not SeatPlan() then return "going" end
+    return mode
+end
 
 local picks = {}     -- [event key][lower name] = true / false: ticked or unticked by hand
 local res = {}       -- [lower name] = { s = "sent" / "declined" / "group" / "nofind" / "noanswer", t }
@@ -99,10 +116,81 @@ local function Event()
     for _, e in ipairs(GH.CalPanel.Upcoming()) do if e.key == state.key then return e end end
 end
 
-local function Wanted(p)
-    local own = picks[state.key] and picks[state.key][p.low]
+local function Hand(p) return picks[state.key] and picks[state.key][p.low] end
+
+-- Who gets a seat. Same rules as seat() in DiscordPoster/worker.js and the raid planner on the
+-- audit page: change all three. Core first, then tanks and healers up to the numbers wanted, then
+-- damage; within each step raiders of the team, its bench, reserves, other teams, earlier sign-ups
+-- first. Tentative and standby (when picked) only fill what is left after everyone going.
+-- Sets p.core, p.seat, p.wait (place on the waitlist), p.why; returns taken, open = { T, H, D }, plan.
+local function Seats(people)
+    local plan, chars = SeatPlan()
+    local mode = WhoMode()
+    if not plan then return nil end
+    for _, p in ipairs(people) do
+        local c = chars[(p.low:gsub("%-", " "))]
+        p.team = c
+        p.core = c and c.core and c.team == plan.team or nil
+    end
+    if mode == "every" then return nil end
+    local most = mode == "all" and 3 or mode == "tent" and 2 or 1
+    local rest = {}
+    for _, p in ipairs(people) do
+        local own, c = Hand(p), p.team
+        if own or (own == nil and p.b <= most and p.clash ~= 103) then
+            local k = (not c or not c.team) and 3 or c.team ~= plan.team and 4 or c.core and 0 or c.main and 1 or 2
+            rest[#rest + 1] = { p = p, i = p.si, k = k + (p.b - 1) * 10, r = p.role or c and c.r, own = own }
+        end
+    end
+    local function Order(a, b) if a.k ~= b.k then return a.k < b.k end return a.i < b.i end
+    table.sort(rest, Order)
+    local seated, has = 0, { T = 0, H = 0, F = 0 }
+    local function Take(f, max)
+        local n, keep = 0, {}
+        for _, x in ipairs(rest) do
+            if n < max and seated < plan.size and f(x) then
+                n, seated, x.p.seat = n + 1, seated + 1, true
+                if has[x.r] then has[x.r] = has[x.r] + 1 end
+            else
+                keep[#keep + 1] = x
+            end
+        end
+        rest = keep
+        return n
+    end
+    Take(function(x) return x.k == 0 end, 99)
+    Take(function(x) return x.own end, 99)
+    local open, spare = { T = 0, H = 0, D = 0 }, has.F
+    for _, want in ipairs({ { "T", plan.tanks or 0 }, { "H", plan.healers or 0 } }) do
+        local r = want[1]
+        local need = math.max(0, want[2] - has[r])
+        for k = 1, 24 do
+            if need > 0 then need = need - Take(function(x) return x.k == k and x.r == r end, need) end
+            if need > 0 then need = need - Take(function(x) return x.k == k and x.r == "F" end, need) end
+        end
+        local cover = math.min(spare, need)
+        spare, need = spare - cover, need - cover
+        open[r] = need
+    end
+    open.T = math.min(open.T, plan.size - seated)
+    open.H = math.min(open.H, plan.size - seated - open.T)
+    Take(function(x) return x.r ~= "T" and x.r ~= "H" end, math.max(0, plan.size - seated - open.T - open.H))
+    local free = plan.size - seated
+    for i, x in ipairs(rest) do
+        x.p.wait = i
+        x.p.why = x.k == 0 and "every seat is taken by core raiders" or x.r == "T" and has.T >= (plan.tanks or 0) and "there are enough tanks"
+            or x.r == "H" and has.H >= (plan.healers or 0) and "there are enough healers"
+            or free > 0 and "the open seats are held for a tank or healer" or "the raid is full"
+    end
+    open.D = math.max(0, free - open.T - open.H)
+    return seated, open, plan, #rest
+end
+
+local function Wanted(p, seats)
+    local own = Hand(p)
     if own ~= nil then return own end
     if p.unknown then return false end
+    if seats then return p.seat or false end
     if p.clash and p.clash == 103 then return false end   -- says no on Discord
     local mode = WhoMode()
     return p.b == 1 or (p.b == 2 and mode ~= "going") or (p.b == 3 and mode == "all")
@@ -141,11 +229,16 @@ local function People()
     for _, m in ipairs(g.list) do hereMain[MainKey(m.full)] = m.full end
     for full, e in pairs(GH.roster) do if e.online then onMain[MainKey(full)] = full end end
     local out, byLow = {}, {}
+    -- place in line like in the Discord post: the game's list first, then Discord by time
+    local line, place = {}, {}
+    for i, p in ipairs(list) do line[i] = { p = p, i = i, at = p.dc and (tonumber(p.at) or 0) or -1 } end
+    table.sort(line, function(a, b) if a.at ~= b.at then return a.at < b.at end return a.i < b.i end)
+    for i, x in ipairs(line) do place[x.p] = i end
     for _, p in ipairs(list) do
         if p.b <= 3 then
             local low = Norm(p.full or p.name)
             local e = GH.rosterLower[low]
-            local q = { name = p.name, low = low, full = e and e.full or p.full or p.name, class = p.class or e and e.class, role = p.role, b = p.b,
+            local q = { si = place[p], name = p.name, low = low, full = e and e.full or p.full or p.name, class = p.class or e and e.class, role = p.role, b = p.b,
                 st = p.st, clash = p.clash, dc = p.dc, lvl = p.lvl or e and e.level }
             q.raw = e and e.raw or GH.Short(q.full)
             -- typed in on Discord and nobody in the guild has that name
@@ -158,16 +251,19 @@ local function People()
             if not byLow[low] then
                 byLow[low] = q
                 q.kind, q.text, q.hex = Where(q, g)
-                q.on = Wanted(q)
                 out[#out + 1] = q
             end
         end
     end
+    local taken, open, plan, waiting = Seats(out)
+    for _, q in ipairs(out) do q.on = Wanted(q, taken) end
+    state.seats = taken and { taken = taken, open = open, size = plan.size, wait = waiting } or nil
     local RO = { T = 1, H = 2, M = 3, R = 4, F = 5 }
     table.sort(out, function(a, b)
         local ha, hb = a.kind == "here" and 1 or 0, b.kind == "here" and 1 or 0
         if ha ~= hb then return ha < hb end          -- who is still missing comes first
         if a.b ~= b.b then return a.b < b.b end
+        if (a.wait or 0) ~= (b.wait or 0) then return (a.wait or 0) < (b.wait or 0) end   -- the waitlist, in order
         local ra, rb = RO[a.role] or 6, RO[b.role] or 6
         if ra ~= rb then return ra < rb end
         return a.low < b.low
@@ -175,6 +271,7 @@ local function People()
     return out, g, age, byLow
 end
 R.People = People
+function R.Info() return state.seats end   -- { taken, size, wait, open = { T, H, D } }; nil without raid teams
 
 --------------------------------------------------------------------------------
 -- Jobs: a list of things to do, a few per tick. The game may want a click for some of
@@ -593,6 +690,21 @@ function R.PaintSoon()
     C_Timer.After(0.2, function() soon = nil; Paint() end)
 end
 
+local STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:11:11|t "
+
+-- "9 of 10 seats taken. Still open: 1 healer. 2 on the waitlist."
+local function SeatLine()
+    local s = state.seats
+    if not s then return "" end
+    local need = {}
+    for _, o in ipairs({ { "T", "tank", "tanks" }, { "H", "healer", "healers" }, { "D", "any damage", "any damage" } }) do
+        local n = s.open[o[1]]
+        if n > 0 then need[#need + 1] = n .. " " .. (n == 1 and o[2] or o[3]) end
+    end
+    return ("%d of %d seats taken."):format(s.taken, s.size) .. (#need > 0 and " Still open: " .. table.concat(need, ", ") .. "." or "")
+        .. (s.wait > 0 and " " .. s.wait .. " on the waitlist." or "")
+end
+
 local function PaintRow(r, p)
     r.data = p
     r:SetShown(p ~= nil)
@@ -602,7 +714,7 @@ local function PaintRow(r, p)
     r.fill:SetShown(p.on)
     C.SetClassIcon(r.cls, p.class)
     C.SetRoleIcon(r.role, p.role)
-    r.name:SetText((p.clash and "|cfff0a04b!|r " or "") .. GH.Short(p.full) .. (p.b == 2 and "  |cffffd100maybe|r" or p.b == 3 and "  |cffffd100standby|r" or ""))
+    r.name:SetText((p.core and STAR or "") .. (p.clash and "|cfff0a04b!|r " or "") .. GH.Short(p.full) .. (p.wait and "  |cffd6c49ewait " .. p.wait .. "|r" or "") .. (p.b == 2 and "  |cffffd100maybe|r" or p.b == 3 and "  |cffffd100standby|r" or ""))
     r.name:SetTextColor(C.NameColor(p))
     r.where:SetText("|cff" .. p.hex .. p.text .. "|r")
     r:SetAlpha(p.on and 1 or 0.55)
@@ -699,6 +811,10 @@ function Paint()
     panel.sort:SetLabel(sort and (sort.hold and "Continue" or "Stop") or "Sort the raid")
     panel.sort:SetActive(sort ~= nil or (g.raid and g.move) or false)
     panel.sug:SetActive(#members > 0 and not sort)
+    if not panel.said then
+        panel.msg:SetText(SeatLine())
+        panel.msg:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+    end
     if (inv and inv.hold) or (sort and sort.hold) then Msg("The game wants a click for each step: press Continue.") end
 end
 R.Paint = function() Paint() end
@@ -728,6 +844,8 @@ local function RowTip(s)
     GameTooltip:SetText(GH.Short(p.full), C.NameColor(p))
     if p.lvl and p.lvl > 0 then GameTooltip:AddLine("Level " .. p.lvl, 1, 1, 1) end
     GameTooltip:AddLine(p.dc and "Signed up on Discord" or C.StatusOf(p), 0.84, 0.77, 0.62)
+    if p.core then GameTooltip:AddLine("Core raider: seated first", 1, 0.82, 0) end
+    if p.wait then GameTooltip:AddLine(("Number %d on the waitlist: %s."):format(p.wait, p.why), 1, 0.82, 0, true) end
     if p.clash then GameTooltip:AddLine("Different answer on Discord: " .. C.ClashText(p) .. ". The calendar doesn't say which is newer.", 0.94, 0.63, 0.29, true) end
     if p.unknown then GameTooltip:AddLine("This name was typed in on Discord and nobody in the guild has it. Ask who it is, then invite them by hand.", 1, 0.38, 0.38, true) end
     if p.kind == "alt" then GameTooltip:AddLine("Online on another character: " .. GH.Short(p.altOn), 0.94, 0.63, 0.29, true) end
@@ -887,13 +1005,13 @@ function R.Build(frame)
     end)
     panel.event.placeholder = "No raid coming up"
     panel.event:SetPoint("TOPLEFT", 10, -8)
-    panel.who = S.Dropdown(panel, 146, 22, function() return WHO end, WhoMode, function(v)
+    panel.who = S.Dropdown(panel, 146, 22, function() return SeatPlan() and WHO_SEATS or WHO end, WhoMode, function(v)
         GH.db.settings.invWho = v
         if state.key then picks[state.key] = nil end
         Paint()
     end)
     panel.who:SetPoint("LEFT", panel.event, "RIGHT", 6, 0)
-    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one.")
+    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one. With raid teams set up, seats go to core raiders first, then the tanks and healers still needed, then damage. Taking the tick off someone gives the seat to the next in line.")
 
     panel.head = S.Heading(panel, "Invite list")
     panel.head:SetPoint("TOPLEFT", 17, -40)

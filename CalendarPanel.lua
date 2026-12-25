@@ -472,7 +472,7 @@ local function ReadInvites(e)
         if st and d.n and not seen[d] then
             local role = NormRole(d.r)
             list[#list + 1] = { name = d.n, class = d.c, st = st, b = STATUS[st][3], role = role,
-                ro = role and ROLE[role][3] or 6, dc = true }
+                ro = role and ROLE[role][3] or 6, dc = true, at = d.o or d.t }
         end
     end
     table.sort(list, function(a, b)

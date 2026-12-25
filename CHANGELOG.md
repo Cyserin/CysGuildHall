@@ -2,6 +2,13 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.3
+- **Invite + groups knows the seats of your raid teams** (optional, with the Discord sign-up bot connected to a raid audit page). It ticks everyone who has a seat, by the same rules as the Discord post: core raiders first, then the tanks and healers still needed, then damage.
+  - Core raiders have a star, everyone without a seat shows their place on the waitlist, and the line beside Invite says how many seats are taken and what is still open.
+  - Take the tick off someone who isn't coming and the next in line gets the seat. Tick someone on the waitlist to invite them anyway.
+  - The Who to tick dropdown can fill open seats with tentative and standby, or tick everyone going like before.
+  - For this, paste the new `DiscordPoster/worker.js` into Cloudflare and restart the Discord poster on your PC. It works on the PC that runs the poster. Without raid teams nothing changes.
+
 ## 1.9.2
 - **Discord sign-up bot: seats for raid teams** (optional). Connected to a raid audit page (`TEAMS_URL`), the post gives out the seats of a raid: core raiders of the team first, then the tanks and healers still needed, then damage. Everyone else is on a waitlist, and the post says what is still open.
   - The bot tells you after a click whether you have a seat or where you are on the waitlist. Changing your role keeps your place in line.

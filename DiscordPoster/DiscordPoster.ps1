@@ -123,7 +123,29 @@ function Lua-Str($v) {
 }
 
 $LastSignups = $null
-function Write-Signups($events) {
+function Lua-Num($v) { if ($null -eq $v) { return 0 }; return [int]$v }
+function Lua-Bool($v) { if ($v) { return 'true' }; return 'false' }
+
+# raid teams and seats (only when the bot is connected to a raid audit page)
+function Write-Teams($sb, $teams) {
+    if (-not $teams -or -not $teams.chars -or -not $teams.plans) { return }
+    [void]$sb.AppendLine('CysGuildHall_RaidTeams = {')
+    [void]$sb.AppendLine('    plans = {')
+    foreach ($p in ($teams.plans.PSObject.Properties | Sort-Object Name)) {
+        $v = $p.Value
+        [void]$sb.AppendLine(('        [{0}] = {{ team = {1}, name = {2}, size = {3}, tanks = {4}, healers = {5} }},' -f (Lua-Str $p.Name), (Lua-Str $v.team), (Lua-Str $v.name), (Lua-Num $v.size), (Lua-Num $v.tanks), (Lua-Num $v.healers)))
+    }
+    [void]$sb.AppendLine('    },')
+    [void]$sb.AppendLine('    chars = {')
+    foreach ($p in ($teams.chars.PSObject.Properties | Sort-Object Name)) {
+        $v = $p.Value
+        [void]$sb.AppendLine(('        [{0}] = {{ team = {1}, main = {2}, core = {3}, r = {4} }},' -f (Lua-Str $p.Name), (Lua-Str $v.team), (Lua-Bool $v.main), (Lua-Bool $v.core), (Lua-Str $v.r)))
+    }
+    [void]$sb.AppendLine('    },')
+    [void]$sb.AppendLine('}')
+}
+
+function Write-Signups($events, $teams) {
     $sb = New-Object Text.StringBuilder
     [void]$sb.AppendLine('-- Written by the Guild Hall Discord poster. Sign-ups made with the Discord buttons.')
     [void]$sb.AppendLine('CysGuildHall_DiscordSignups = {')
@@ -133,12 +155,14 @@ function Write-Signups($events) {
             foreach ($s in @($p.Value)) {
                 if (-not $s -or -not $s.n) { continue }
                 $t = 0; if ($s.t) { $t = [long]$s.t }
-                [void]$sb.AppendLine(('        {{ n = {0}, c = {1}, r = {2}, b = {3}, t = {4} }},' -f (Lua-Str $s.n), (Lua-Str $s.c), (Lua-Str $s.r), (Lua-Str $s.b), $t))
+                $o = $t; if ($s.o) { $o = [long]$s.o }
+                [void]$sb.AppendLine(('        {{ n = {0}, c = {1}, r = {2}, b = {3}, t = {4}, o = {5} }},' -f (Lua-Str $s.n), (Lua-Str $s.c), (Lua-Str $s.r), (Lua-Str $s.b), $t, $o))
             }
             [void]$sb.AppendLine('    },')
         }
     }
     [void]$sb.AppendLine('}')
+    Write-Teams $sb $teams
     $text = $sb.ToString()
     # the time goes on its own line at the end, so Guild Hall can say how old the list is
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -159,12 +183,12 @@ function Sync-Game([string]$sv) {
     foreach ($t in @($res.posted)) { if ($t) { Log ('Posted "{0}"' -f $t) } }
     foreach ($t in @($res.updated)) { if ($t) { Log ('Updated "{0}"' -f $t) } }
     foreach ($t in @($res.errors)) { if ($t) { Log ('Could not send {0}' -f $t) } }
-    Write-Signups $res.events
+    Write-Signups $res.events $res.teams
 }
 
 function Fetch-Signups {
     $res = Call-Worker 'GET' '/signups' $null
-    Write-Signups $res.events
+    Write-Signups $res.events $res.teams
 }
 
 # -----------------------------------------------------------------------------

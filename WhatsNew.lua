@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.3",
+        improved = {
+            "Invite + groups: with raid teams set up, everyone with a seat is ticked, core raiders first (they have a star). The rest show their place on the waitlist. Untick someone who isn't coming and the next in line gets the seat.",
+        },
+    },
     { version = "1.9.2",
         improved = {
             "Discord sign-up bot: with raid teams set up, the post gives core raiders their seat first, then the tanks and healers still needed, then damage. Everyone else is on a waitlist.",
