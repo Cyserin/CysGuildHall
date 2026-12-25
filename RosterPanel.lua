@@ -456,6 +456,8 @@ local function CardLines(p)
     local e = p.e
     if e.note and e.note ~= "" then out[#out + 1] = { k = "note", name = "Note", text = e.note } end
     if e.onote and e.onote ~= "" then out[#out + 1] = { k = "note", name = "Officer note", text = e.onote } end
+    local bd = GH.Birthdays and GH.Birthdays.Of(p.full)
+    if bd then out[#out + 1] = { k = "note", name = "Birthday", text = GH.Birthdays.Text(bd) .. "  |cffb3a78c" .. GH.Birthdays.When(GH.Birthdays.Days(bd)) .. "|r" } end
     local H = GH.History
     if H and H.Allowed() then
         local h = H.Person(p.full) or {}
@@ -689,6 +691,7 @@ end
 GH.Listen("ROSTER", UI.PaintSoon)
 GH.Listen("DATA", UI.PaintSoon)
 GH.Listen("ALTS", UI.PaintSoon)
+GH.Listen("BDAY", UI.PaintSoon)
 
 --------------------------------------------------------------------------------
 -- Build (called by the main window once)

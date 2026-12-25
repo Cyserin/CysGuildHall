@@ -558,7 +558,17 @@ GH.On("PLAYER_LOGOUT", function()
             if name then roster[#roster + 1] = { n = Who(name), c = class } end
         end
     end
-    d.posterJSON = J({ v = 1, saved = now, events = list, roster = roster })
+    local out = { v = 1, saved = now, events = list, roster = roster }
+    -- birthdays, for the bot's happy birthday post; n = 0: nobody set one. zone = realm time minus UTC
+    if GH.Birthdays and GH.rosterCount > 0 then
+        out.bdays = { n = 0, zone = GH.Birthdays.Zone(), guild = GetGuildInfo("player"), list = {} }
+        for i, x in ipairs(GH.Birthdays.List()) do
+            local e = GH.RosterEntry(x.who)
+            out.bdays.n = i
+            out.bdays.list[i] = { n = GH.Short(x.who), c = e and e.class, d = x.d }
+        end
+    end
+    d.posterJSON = J(out)
 end)
 
 -- the game keeps one "open" event; actions act on it
@@ -822,6 +832,7 @@ local function MonthItems()
     return out
 end
 
+local BORN_H = 15   -- the birthday line at the bottom of a day
 local function PaintCell(c, sel)
     local T = S.T()
     local list = c.list
@@ -829,7 +840,7 @@ local function PaintCell(c, sel)
     c.off = math.min(c.off or 0, extra)
     local shown = math.min(#list, CHIPS)
     local top = 17
-    local h = shown > 0 and math.floor((c:GetHeight() - top - 2) / shown) or 0
+    local h = shown > 0 and math.floor((c:GetHeight() - top - 2 - (c.born and #c.born > 0 and BORN_H or 0)) / shown) or 0
     local picked = false
     for i = 1, CHIPS do
         local chip = c.chips[i]
@@ -847,11 +858,11 @@ local function PaintCell(c, sel)
             chip.sel:SetShown(on)
             -- alone on its day: two lines of title and the time
             local roomy = shown == 1
-            chip.text:SetWordWrap(roomy)
+            chip.text:SetWordWrap(roomy and #c.born == 0)   -- a birthday below leaves one line for the title
             chip.text:SetHeight(roomy and 0 or h - 1)   -- 0 = as tall as the title
             chip.text:SetText(e.title)
             -- a longer title is cut at two lines: keep the time right under them
-            if roomy and chip.text:GetStringHeight() > 26 then chip.text:SetHeight(24) end
+            if roomy and #c.born > 0 then chip.text:SetHeight(12) elseif roomy and chip.text:GetStringHeight() > 26 then chip.text:SetHeight(24) end
             chip.time:SetText(roomy and Short12(e.t) or "")
             chip:SetAlpha(e.over and 0.5 or 1)
             chip:Show()
@@ -900,6 +911,12 @@ local function PaintGrid()
             local col = (c.days >= 0 and inside) and T.text or T.dim
             c.num:SetTextColor(col[1], col[2], col[3])
             c.bg:SetAlpha(inside and 1 or 0.35)
+            c.born = GH.Birthdays and GH.Birthdays.On(dt.year, dt.month, dt.day) or {}
+            c.gift:SetShown(#c.born > 0)
+            c.gift:SetAlpha(inside and 1 or 0.4)
+            if #c.born > 0 then
+                c.gift.text:SetText(#c.born > 1 and "x " .. #c.born or (GH.Short(c.born[1]):match("^%S+")))
+            end
             PaintCell(c)
             c:Show()
         else
@@ -1465,6 +1482,7 @@ function UI.ReadRoles(e)
 end
 
 -- the guild's raid teams or Discord sign-ups changed
+GH.Listen("BDAY", function() UI.PaintSoon() end)
 GH.Listen("SEATS", function()
     if not panel or not panel:IsVisible() then return end
     ReadOpen()
@@ -1584,14 +1602,48 @@ local function BuildCell(parent)
     c.num:SetWordWrap(false)
     c.more = S.Text(c, 10, T.soft, "RIGHT")
     c.more:SetPoint("TOPRIGHT", -3, -3)
-    c.list, c.off, c.chips = {}, 0, {}
+    -- birthdays: one line at the bottom of the day
+    local g = CreateFrame("Button", nil, c)
+    g:SetPoint("BOTTOMLEFT", 2, 2)
+    g:SetPoint("BOTTOMRIGHT", -2, 2)
+    g:SetHeight(BORN_H - 1)
+    g.hl = S.Tex(g, "BACKGROUND", { 1, 1, 1, 0.07 })
+    g.hl:SetAllPoints()
+    g.hl:Hide()
+    g.icon = g:CreateTexture(nil, "ARTWORK")
+    g.icon:SetSize(12, 12)
+    g.icon:SetPoint("LEFT", 2, 0)
+    g.icon:SetTexture("Interface\\Icons\\INV_Misc_Gift_01")
+    g.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    g.text = S.Text(g, 10, T.accent)
+    g.text:SetPoint("LEFT", g.icon, "RIGHT", 4, 0)
+    g.text:SetPoint("RIGHT", -1, 0)
+    g.text:SetWordWrap(false)
+    g:SetScript("OnClick", function()
+        if state.formOpen then ClickDay(c)
+        elseif #c.born == 1 and GH.RosterPanel then GH.RosterPanel.Select(c.born[1])
+        else GH.Window.Open(nil, "birthdays") end
+    end)
+    g:SetScript("OnEnter", function(s)
+        s.hl:Show()
+        GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        GameTooltip:SetText(#c.born == 1 and "Birthday" or "Birthdays", 1, 1, 1)
+        for _, who in ipairs(c.born) do GameTooltip:AddLine(GH.Short(who), 0.91, 0.71, 0.29) end
+        GameTooltip:AddLine(DayLabel(c.y, c.m, c.d), 0.84, 0.77, 0.62)
+        GameTooltip:Show()
+    end)
+    g:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)
+    c.gift = g
+    c.list, c.off, c.chips, c.born = {}, 0, {}, {}
     c:SetScript("OnClick", ClickDay)
     c:SetScript("OnEnter", function(s)
         s.hl:Show()
-        if s.days < 0 or not (state.formOpen or GH.Prep.IAmOfficer()) then return end
+        local add = s.days >= 0 and (state.formOpen or GH.Prep.IAmOfficer())
+        if not add and #s.born == 0 then return end
         GameTooltip:SetOwner(s, "ANCHOR_TOP")
         GameTooltip:SetText(DayLabel(s.y, s.m, s.d), 1, 1, 1)
-        GameTooltip:AddLine(state.formOpen and "Click to use this day." or "Click to add an event on this day.", 0.84, 0.77, 0.62)
+        for _, who in ipairs(s.born) do GameTooltip:AddLine("Birthday: " .. GH.Short(who), 0.91, 0.71, 0.29) end
+        if add then GameTooltip:AddLine(state.formOpen and "Click to use this day." or "Click to add an event on this day.", 0.84, 0.77, 0.62) end
         GameTooltip:Show()
     end)
     c:SetScript("OnLeave", function(s) s.hl:Hide(); GameTooltip:Hide() end)

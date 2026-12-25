@@ -21,6 +21,7 @@
 //     SYNC_KEY             (secret)  any long random password; the same goes in the PC poster
 //     PING_ROLE_ID         (text, optional) role pinged when a new event is posted
 //     TEAMS_URL            (text, optional) roster.json of the raid audit page
+//     BIRTHDAY_CHANNEL     (text, optional) channel name or ID for happy birthday posts
 //     EMOJI                (text, optional) JSON: {"class":{"WARRIOR":"<:warrior:123>"},"role":{"T":"<:tank:456>"}}
 //   Bindings:
 //     D1 database bound as  DB
@@ -54,6 +55,7 @@ export default {
   async scheduled(event, env, ctx) {
     await init(env.DB);
     await refreshPosts(env);
+    await birthdays(env);
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -69,6 +71,7 @@ export default {
         }
         if (req.method === "GET" && url.pathname === "/signups") {
           ctx.waitUntil(refreshPosts(env));
+          ctx.waitUntil(birthdays(env));
           return json(await allSignups(env));
         }
       }
@@ -659,8 +662,91 @@ async function sync(body, env) {
       result.errors.push(`${ev.gameObj.title}: ${err.message}`);
     }
   }
+  if (body.bdays && Number.isFinite(body.bdays.zone)) await setKv(env, "bdays", JSON.stringify(body.bdays));
+  const bday = await birthdays(env, true);
+  if (bday.posted) result.posted.push(bday.posted);
+  if (bday.error) result.errors.push(bday.error);
   Object.assign(result, await allSignups(env));
   return result;
+}
+
+// -----------------------------------------------------------------------------
+// Birthdays (optional, needs BIRTHDAY_CHANNEL): one post on the day, from 9:00 realm time.
+// The list comes from Guild Hall with every save: { zone, guild, list: [{ n, c, d = month * 100 + day }] }
+// Looked at with every message from the PC poster, and on a Cron Trigger if there is one.
+// -----------------------------------------------------------------------------
+const BDAY_FROM = 9;
+const BDAY_RETRY = 600;  // seconds to wait after Discord refused a post
+
+// The channel's ID, from an ID or a name in the same server as CHANNEL_ID
+async function birthdayChannel(env, want) {
+  if (/^\d{15,}$/.test(want)) return want;
+  const name = want.replace(/^#/, "").toLowerCase();
+  const have = JSON.parse(await getKv(env, "bdayChannel") || "null");
+  if (have && have.name === name && have.home === channel(env)) return have.id;
+  const ask = async (path) => {
+    const res = await discord(env, "GET", path);
+    if (!res.ok) throw new Error(`Discord said ${res.status}: ${await res.text()}`);
+    return res.json();
+  };
+  const home = await ask(`/channels/${channel(env)}`);
+  const all = await ask(`/guilds/${home.guild_id}/channels`);
+  const hit = all.find((c) => (c.type === 0 || c.type === 5) && c.name.toLowerCase() === name);
+  if (!hit) throw new Error(`there is no channel named #${name}`);
+  await setKv(env, "bdayChannel", JSON.stringify({ name, home: channel(env), id: hit.id }));
+  return hit.id;
+}
+
+async function birthdays(env, now) {
+  const want = String(env.BIRTHDAY_CHANNEL || "").trim();
+  if (!want) return {};
+  const claimed = [];
+  try {
+    const data = JSON.parse(await getKv(env, "bdays") || "null");
+    if (!data) return {};
+    const secs = Math.floor(Date.now() / 1000);
+    const t = new Date((secs + data.zone) * 1000);  // read with getUTC...: realm time
+    if (t.getUTCHours() < BDAY_FROM) return {};
+    const y = t.getUTCFullYear();
+    const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+    const day = (t.getUTCMonth() + 1) * 100 + t.getUTCDate();
+    const list = (Array.isArray(data.list) ? data.list : []).filter((p) => p && p.n && (p.d === 229 && !leap ? 228 : p.d) === day);
+    if (!list.length) return {};
+    if (!now && secs - Number(await getKv(env, "bdayFail") || 0) < BDAY_RETRY) return {};
+    // claim every name first, so two requests at once never post it twice
+    const head = `bday:${y * 10000 + day}:`;
+    for (const p of list) {
+      const got = await env.DB.prepare("INSERT INTO kv (k, v) VALUES (?, '1') ON CONFLICT (k) DO NOTHING").bind(head + p.n.toLowerCase()).run();
+      if (got.meta && got.meta.changes === 1) claimed.push(p);
+    }
+    if (!claimed.length) return {};
+    try {
+      const id = await birthdayChannel(env, want);
+      const E = emojiSet(env);
+      const who = claimed.map((p) => `${(p.c && E.cls[p.c]) || "🎉"} **${safe(p.n)}**`);
+      const embed = {
+        title: claimed.length === 1 ? "🎂 Happy birthday!" : "🎂 Happy birthdays!",
+        description: cut(claimed.length === 1 ? `It's ${who[0]}'s birthday today.\nWish them a great day!`
+          : `Today we celebrate:\n${who.join("\n")}\n\nWish them a great day!`, 4000),
+        color: GOLD,
+        footer: { text: (data.guild ? data.guild + " · " : "") + "Set yours in game: Guild Hall > Members > Birthdays" },
+      };
+      const res = await discord(env, "POST", `/channels/${id}/messages`, { embeds: [embed], allowed_mentions: { parse: [] } });
+      if (!res.ok) {
+        await env.DB.prepare("DELETE FROM kv WHERE k = 'bdayChannel'").run();  // the channel may have been made anew
+        throw new Error(res.status === 403 ? `the bot may not post in ${want}. Give it View Channel, Send Messages and Embed Links there` : `Discord said ${res.status}: ${await res.text()}`);
+      }
+    } catch (e) {
+      for (const p of claimed) await env.DB.prepare("DELETE FROM kv WHERE k = ?").bind(head + p.n.toLowerCase()).run();
+      await setKv(env, "bdayFail", secs);
+      throw e;
+    }
+    await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'bday:%' AND k < ?").bind(head).run();
+    return { posted: "Happy birthday: " + claimed.map((p) => p.n).join(", ") };
+  } catch (e) {
+    console.log("birthdays", e && e.message || e);
+    return { error: "the birthday post: " + (e && e.message || e) };
+  }
 }
 
 // Discord sign-ups of events that haven't ended, for Guild Hall

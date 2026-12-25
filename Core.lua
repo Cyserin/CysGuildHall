@@ -740,7 +740,7 @@ end)
 --------------------------------------------------------------------------------
 -- Saved data
 --------------------------------------------------------------------------------
-local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true, calTell = false, reqTell = false, chatMain = true,
+local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true, calTell = false, reqTell = false, bdayTell = false, chatMain = true,
     craftSort = "name", shopAuto = true, bankShare = false, scale = 1.1 }
 
 GH.On("ADDON_LOADED", function(name)
@@ -770,7 +770,7 @@ end)
 
 -- Files added in an update only load after a full game restart (a /reload keeps the
 -- old file list). Each release that adds a file lists one table it creates here.
-GH.NEW_FILES = { "RosterPanel", "HomePanel", "Alts", "CraftsPanel", "RaidInvite", "GuildChat", "HistoryPanel", "Actions" }
+GH.NEW_FILES = { "RosterPanel", "HomePanel", "Alts", "CraftsPanel", "RaidInvite", "GuildChat", "HistoryPanel", "Actions", "Birthdays", "BirthdayPanel" }
 function GH.NeedsRestart()
     for _, k in ipairs(GH.NEW_FILES) do
         if GH[k] == nil then return true end
@@ -906,6 +906,8 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Actions then GH.Actions.Open(msg == "promote" and "promote" or "remove") end
     elseif msg == "history" or msg == "log" then
         if GH.History and GH.History.Allowed() then GH.Window.Open(nil, "history") else GH.Print("the guild history is for officers.") end
+    elseif msg == "birthdays" or msg == "birthday" or msg == "bday" then
+        if GH.Window and GH.BirthdayPanel then GH.Window.Open(nil, "birthdays") end
     elseif msg == "minimap" then
         GH.db.settings.minimapHide = not GH.db.settings.minimapHide
         if GH.UpdateMinimapButton then GH.UpdateMinimapButton() end
@@ -932,7 +934,7 @@ SlashCmdList.CYSGUILDHALL = function(msg)
         if GH.Comm then GH.Comm.Hello(true) end
         GH.Print("asked the guild for newer crafting data.")
     elseif msg == "help" then
-        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; home, crafting, mycrafts, crafters, requests, gaps, calendar, invite, prep, bank, members, officer, promote, kick, history, alts, mats, shop, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
+        GH.Print("/guildhall - open or close the window; /guildhall <item> - search; home, crafting, mycrafts, crafters, requests, gaps, calendar, invite, prep, bank, members, officer, promote, kick, history, birthdays, alts, mats, shop, options, versions, news, welcome, minimap, check, sync, tooltip, notify.")
     elseif msg ~= "" then
         if GH.Window then GH.Window.Open(msg) end
     else

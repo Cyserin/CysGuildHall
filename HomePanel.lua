@@ -179,6 +179,14 @@ end
 local function Todo()
     local out = {}
     if not GH.Guild() then return out end
+    for _, x in ipairs(GH.Birthdays and GH.BirthdayPanel and GH.Birthdays.Today() or {}) do
+        local me = x.who == (GH.MainOfAny(GH.Me()) or GH.Me())
+        out[#out + 1] = { icon = GH.Birthdays.ICON, text = me and "Happy birthday!" or GH.Short(x.who) .. "'s birthday",
+            sub = me and "Have a great day" or "Today. Wish them a happy birthday",
+            go = function()
+                if me or not GH.RosterPanel then GH.Window.Open(nil, "birthdays") else GH.RosterPanel.Select(x.who) end
+            end }
+    end
     for _, w in ipairs(GH.Requests.Waiting()) do
         local r = w.r
         local c = GH.db.recipes[r.rc]
@@ -294,6 +302,7 @@ end
 local function CalChanged() state.rescan = true; UI.PaintSoon() end
 GH.Listen("PREP", UI.PaintSoon)
 GH.Listen("CRAFTS", UI.PaintSoon)
+GH.Listen("BDAY", UI.PaintSoon)
 GH.Listen("CALREAD", UI.PaintSoon)
 GH.On("CALENDAR_UPDATE_EVENT_LIST", CalChanged)
 GH.On("CALENDAR_UPDATE_GUILD_EVENTS", CalChanged)

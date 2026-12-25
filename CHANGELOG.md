@@ -2,6 +2,15 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.10.0
+- **Birthdays** (Members > Show > Birthdays, or `/guildhall birthdays`): set yours, day and month only, and see whose is next. It counts for all your characters, and you can remove it at any time.
+  - Officers can fill in members who don't run Guild Hall. What a player sets or removes themselves always wins.
+- **Birthdays on the Raids calendar**: the name shows on the day, last month to next month. Click it for the member card.
+- **Guild chat says happy birthday** (off by default, tick it on the Birthdays page): one line on the day, from 9:00 realm time. If several people have it on, only one says it.
+- **Happy birthday on Discord** (optional, with the Discord sign-up bot): one post on the day in a channel you choose. Paste the new `DiscordPoster/worker.js` into Cloudflare and add the variable `BIRTHDAY_CHANNEL`; see the README in `DiscordPoster`.
+- On the day everyone with 1.10.0 also gets a pop-up and a line on the Home page, and the member card shows the date.
+- New files: exit and restart World of Warcraft after updating, a /reload is not enough.
+
 ## 1.9.8
 - **Open recipe button** on Crafting and on Requests, for every recipe your character knows: it opens your profession window right on that recipe.
 - **Craft a request from Guild Hall**: when you've claimed it, the profession window is open and the materials are in your bags, that button turns into Craft. For an enchant on someone else's item, open the trade first, press Craft, then click the item in the trade window.

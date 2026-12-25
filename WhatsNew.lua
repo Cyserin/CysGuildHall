@@ -11,6 +11,14 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.10.0",
+        added = {
+            "Birthdays (Members, then Show): set yours, day and month only, and see whose is next. Officers can fill in members who don't run Guild Hall.",
+            "Birthdays show on the Raids calendar, on the Home page and on the member card, with a pop-up on the day.",
+            "Tell guild chat about birthdays (on the Birthdays page, off until you turn it on): one happy birthday line on the day.",
+            "The Discord sign-up bot can post birthdays in a channel you choose (see the README in the DiscordPoster folder).",
+        },
+    },
     { version = "1.9.8",
         added = {
             "Open recipe, a button on Crafting and Requests for recipes you know: it opens your profession window on that recipe. On a request you claimed it turns into Craft once the materials are in your bags.",

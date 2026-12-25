@@ -25,6 +25,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **New events in guild chat**: one line when an event lands on the guild calendar, also when it was added in the game's own calendar (off by default). Guildmates with Guild Hall get a pop-up.
 - **Main's name in guild chat**: "Bobalt (Bob)" next to an alt's name.
 - **Members tab**: every member with alts folded under their main, with their level and where they are or when they were last on. Pick one for their rank, notes and professions, plus a line per alt that opens to its professions and skill. Officers get promotion rules and an inactive list under Officer tools.
+- **Birthdays** (Members > Show): set yours, day and month only, and see whose is next. They show on the Raids calendar. Guild chat can say happy birthday on the day (off by default), and the Discord bot can post it in a channel you choose. Officers can fill in members who don't run Guild Hall.
 - **Promote or remove a list** (Members > Show > Officer tools): rules like Initiate to Member from level 25, or away for 30+ days on every character. Check the list, then press the button or Ctrl+Shift+K, about seven names per press. Players can be marked always keep.
 - **History** (Members > Show, officers): who joined, left or was removed, promotions, level-ups and note changes with dates, also from while you were offline. Join dates, a note for officers and a do not invite list, shared between officers who run Guild Hall. Copies the data of Guild Roster Manager, and exports the member list for a spreadsheet.
 - **Options**: tooltip names, chat notes, materials pop-up, guild news pop-ups, minimap button, how long done requests stay listed, and your characters' professions (dropped ones are removed by themselves at login).
@@ -33,7 +34,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Guild news pop-ups**: a small note when a guildmate adds a profession or learns new recipes (click it to browse that profession).
 - **No Bind on Pickup items**: recipes that make BoP items are left out, since a guildmate can't hand them over.
 - **Guild crafters on item tooltips** (`/guildhall tooltip` to turn off).
-- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, raid prep targets and claims, and your craft cooldown timers if you turn that on.
+- **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, raid prep targets and claims, your birthday (day and month) if you set it, and your craft cooldown timers if you turn that on.
 
 ## Works with other addons
 Guild Hall runs on its own: none of these are required.
@@ -54,7 +55,7 @@ Everyone in the guild needs the addon for their recipes to show up. Data travels
 
 ## Use
 - `/guildhall` opens the window; `/guildhall <item>` searches. Minimap button: left click Crafting, right click Requests.
-- `/guildhall gaps`, `/guildhall requests`, `/guildhall prep`, `/guildhall calendar`, `/guildhall invite`, `/guildhall roster`, `/guildhall options` open those tabs.
+- `/guildhall gaps`, `/guildhall requests`, `/guildhall prep`, `/guildhall calendar`, `/guildhall invite`, `/guildhall roster`, `/guildhall birthdays`, `/guildhall options` open those tabs.
 - `/guildhall news` (or What's new in Options) shows what changed; it also opens once by itself after an update. Full history: [CHANGELOG.md](CHANGELOG.md).
 - `/guildhall versions` lists who runs which version; `/guildhall check` shows what the addon knows; `/guildhall sync` asks the guild for newer data.
 

@@ -30,6 +30,7 @@ Two parts:
    - `SYNC_KEY` (Secret): make up a long password (20+ letters and numbers). The PC script needs the same one.
    - `PING_ROLE_ID` (Text, optional): the role to ping on new events
    - `TEAMS_URL` (Text, optional): see Raid teams and seats below
+   - `BIRTHDAY_CHANNEL` (Text, optional): see Birthdays below
 6. Copy the Worker's address from its overview page, like `https://guildhall-bot.yourname.workers.dev`. Open it in a browser: it should say "Cys's Guild Hall sign-up bot is running."
 
 ## 3. Connect Discord to the bot
@@ -51,6 +52,14 @@ Settings live in `%APPDATA%\CysGuildHall\discord-config.json`. Run `Start Discor
 - **Who wins:** someone who answers both in game and in Discord gets whichever answer is newer.
 - **In game:** Discord sign-ups show in "Who is coming" as "Discord" (or "Discord: tentative" / "Discord: can't come") after your next /reload or login. They don't go into the game's own calendar. Raids > Invite + groups shows when the poster last checked.
 - **Cancel:** deleting the event in Guild Hall marks the post Cancelled and turns off its buttons.
+
+## Birthdays (optional)
+
+Needs Guild Hall 1.10.0. Add a Text variable `BIRTHDAY_CHANNEL` with the channel's name (like `announcements`) or ID, in the same server. In that channel's permissions, the bot needs View Channel, Send Messages and Embed Links.
+
+- On the day, from 9:00 realm time, the bot posts who has a birthday, once, without pinging anyone. The names come from Guild Hall > Members > Birthdays.
+- The list goes to the bot when WoW saves (/reload or logout). The post goes out while the PC script is running. To post with your PC off too, add a Cron Trigger: Worker > **Settings > Triggers > Add > Cron Trigger**, `0 * * * *` (every hour).
+- If Discord refuses the post, the PC script's window says why after the next /reload.
 
 ## Raid teams and seats (optional)
 
