@@ -2,6 +2,9 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.10.1
+- **Pop-up when a guildmate adds their birthday**, with the date. Click it for the Birthdays page. Ones added while you were offline come together in one pop-up. The Guild news pop-ups switch in Options turns it off.
+
 ## 1.10.0
 - **Birthdays** (Members > Show > Birthdays, or `/guildhall birthdays`): set yours, day and month only, and see whose is next. It counts for all your characters, and you can remove it at any time.
   - Officers can fill in members who don't run Guild Hall. What a player sets or removes themselves always wins.

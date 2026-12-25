@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.10.1",
+        added = {
+            "A pop-up when a guildmate adds their birthday (part of the Guild news pop-ups in Options). Click it for the Birthdays page.",
+        },
+    },
     { version = "1.10.0",
         added = {
             "Birthdays (Members, then Show): set yours, day and month only, and see whose is next. Officers can fill in members who don't run Guild Hall.",

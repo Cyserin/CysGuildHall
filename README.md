@@ -31,7 +31,7 @@ Works for any guild. Every member who runs it shares the recipes they know, so a
 - **Options**: tooltip names, chat notes, materials pop-up, guild news pop-ups, minimap button, how long done requests stay listed, and your characters' professions (dropped ones are removed by themselves at login).
 - **Mail it**: at a mailbox, the Send Mail tab shows your claimed requests whose requester asked for mail. One click fills in their name and a subject and attaches the crafted items; you press Send, and the request is marked done when it goes out.
 - **Version check**: a quiet chat note when a guildmate runs a newer Guild Hall, and who runs which version in Options (`/guildhall versions`).
-- **Guild news pop-ups**: a small note when a guildmate adds a profession or learns new recipes (click it to browse that profession).
+- **Guild news pop-ups**: a small note when a guildmate adds a profession, learns new recipes or adds their birthday (click it to browse that profession).
 - **No Bind on Pickup items**: recipes that make BoP items are left out, since a guildmate can't hand them over.
 - **Guild crafters on item tooltips** (`/guildhall tooltip` to turn off).
 - **Quiet sync**: hidden guild addon messages, throttled, paused in combat. Only shares professions, skill levels, recipe IDs, specializations, each profession's full recipe list, where recipes are learned, a crafter's reagent counts for requests they claimed, raid prep targets and claims, your birthday (day and month) if you set it, and your craft cooldown timers if you turn that on.

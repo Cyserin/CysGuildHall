@@ -253,6 +253,35 @@ function B.Answer(theirs)
     end
 end
 
+-- A guildmate added theirs: one pop-up, a few seconds later so several at once (login) share it
+local added, addTimer = {}, nil
+local function TellAdded()
+    addTimer = nil
+    local list, me = {}, Player(GH.Me())
+    for who in pairs(added) do
+        local d, by = B.Of(who)
+        if d and who ~= me then list[#list + 1] = { who = who, d = d, by = by } end
+    end
+    added = {}
+    if #list == 0 or not GH.Toast then return end
+    table.sort(list, function(a, b) return a.who < b.who end)
+    local text
+    if #list == 1 then
+        local x = list[1]
+        text = x.by and ("|cffffd100%s|r added |cffffd100%s|r's birthday: %s."):format(GH.Short(x.by), GH.Short(x.who), B.Text(x.d))
+            or ("|cffffd100%s|r added their birthday: %s."):format(GH.Short(x.who), B.Text(x.d))
+    else
+        local n = {}
+        for i = 1, math.min(3, #list) do n[i] = GH.Short(list[i].who) end
+        text = ("|cffffd100%d new birthdays|r in Guild Hall: %s%s."):format(#list, table.concat(n, ", "), #list > 3 and (" and %d more"):format(#list - 3) or "")
+    end
+    GH.Toast.Add(text, B.ICON, nil, function() if GH.Window then GH.Window.Open(nil, "birthdays") end end)
+end
+local function Added(name)
+    added[Player(name)] = true
+    if not addTimer then addTimer = C_Timer.NewTimer(4, TellAdded) end
+end
+
 function B.Receive(text)
     local s = Store()
     if not s then return end
@@ -264,7 +293,9 @@ function B.Receive(text)
             local e = { r = rev, d = d, by = by ~= "" and GH.Canon(by) or nil }
             heard[name] = math.max(heard[name] or 0, rev)
             if (not e.by or GH.MemberIsOfficer(e.by)) and Beats(e, s[name]) then
+                if d ~= 0 and not B.Of(name) then Added(name) end   -- a changed date is no news
                 s[name] = e
+                Forget()
                 changed = true
             end
         end
