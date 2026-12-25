@@ -740,7 +740,7 @@ end)
 --------------------------------------------------------------------------------
 -- Saved data
 --------------------------------------------------------------------------------
-local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true, calTell = false, chatMain = true,
+local DEFAULTS = { font = "clean", tooltip = true, notify = true, doneHours = 24, matsPopup = true, delivery = "m", toasts = true, lootShare = true, altGroup = true, altRank = "", calRemind = true, calTell = false, reqTell = false, chatMain = true,
     craftSort = "name", shopAuto = true, bankShare = false, scale = 1.1 }
 
 GH.On("ADDON_LOADED", function(name)

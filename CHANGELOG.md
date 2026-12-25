@@ -2,6 +2,10 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.7
+- **Craft requests in guild chat**: one line when you claim a request and one when it's done, with what was asked for and by whom, like "Claimed: 2x Flask of the Titans for Bob Smith." Off until you turn it on in Options, and it only speaks for your own requests and claims.
+- **Shopping list** closes together with the Guild Hall window. At the auction house it stays open.
+
 ## 1.9.6
 - **Members page, tidier card.** Every profession has a skill bar that turns gold at 300, main professions come before Cooking, First Aid and Fishing, and alts are sorted by level.
   - Hover the seal beside a name to see which version of Guild Hall they run. That line is gone from the card, so more alts fit without scrolling.

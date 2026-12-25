@@ -518,6 +518,11 @@ local function Place()
     -- beside the Guild Hall window: on the right, or on the left when only that side has room
     local win = CysGuildHallFrame
     if win and win:IsShown() and win:GetLeft() then
+        -- it closes with that window (at the auction house it stays)
+        if not shop.withWin then
+            shop.withWin = true
+            win:HookScript("OnHide", function() if not AHOpen() then shop:Hide() end end)
+        end
         local k, w = win:GetEffectiveScale(), shop:GetWidth() * shop:GetEffectiveScale() + 6
         local screen = UIParent:GetWidth() * UIParent:GetEffectiveScale()
         if win:GetRight() * k + w > screen and win:GetLeft() * k >= w then

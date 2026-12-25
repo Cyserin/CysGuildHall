@@ -11,6 +11,14 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.7",
+        added = {
+            "Tell guild chat when I claim or finish a craft request (Options, off until you turn it on): one line with what was asked for and by whom.",
+        },
+        fixed = {
+            "The shopping list closes together with the Guild Hall window. At the auction house it stays open.",
+        },
+    },
     { version = "1.9.6",
         improved = {
             "Members page: professions have a skill bar that turns gold at 300, main professions come first, and alts are sorted by level. Hover the seal beside a name for their Guild Hall version.",

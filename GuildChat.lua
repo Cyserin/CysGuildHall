@@ -5,6 +5,7 @@
 --    The creator's Guild Hall says it; if theirs can't, one officer's does after a short
 --    wait. Everyone else who runs Guild Hall gets a pop-up (Guild news pop-ups).
 --    "P~event" tells the other copies that it was announced.
+--    The same way, with its own switch: craft requests you claim or finish.
 -- 2. The main's name next to an alt's name in guild and officer chat.
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
@@ -59,10 +60,10 @@ local function Say(text, tries)
         if waiting ~= w then return end
         waiting = nil
         if not GH.db.settings.toasts then
-            GH.Print("the game didn't take the guild chat line about the new event. To send it yourself: /g " .. text)
+            GH.Print("the game didn't take the guild chat line. To send it yourself: /g " .. text)
             return
         end
-        GH.Print("the game didn't take the guild chat line about the new event. Click the pop-up to send it.")
+        GH.Print("the game didn't take the guild chat line. Click the pop-up to send it.")
         GH.Toast.Add("Click to tell the guild: " .. text, 133473, nil, function() Send(text) end)
     end)
 end
@@ -70,6 +71,8 @@ end
 GH.On("CHAT_MSG_GUILD", function(text)
     if waiting and (Secret(text) or text == waiting.text) then waiting = nil end
 end)
+
+N.Say = Say   -- also craft requests (Requests.lua)
 
 local function Announce(e)
     if told[e.key] then return end

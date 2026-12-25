@@ -1964,6 +1964,7 @@ function BuildOptions()
         { "Shopping list opens with the auction house", function() return set.shopAuto end, function(v) set.shopAuto = v end },
         { "Post guild bank recipes nobody knows in guild chat", function() return set.bankShare end, function(v) set.bankShare = v end },
         { "Tell guild chat about new events (officers: also others')", function() return set.calTell end, function(v) set.calTell = v end },
+        { "Tell guild chat when I claim or finish a craft request", function() return set.reqTell end, function(v) set.reqTell = v end },
         { "Show the main's name next to alts in guild chat", function() return set.chatMain end, function(v) set.chatMain = v end },
     }) do
         local c = S.Check(opt, it[1], it[2], it[3])
@@ -1973,7 +1974,7 @@ function BuildOptions()
 
     -- Text font: Clean (sharp, default) or Classic (the game's Friz Quadrata); applies after a reload
     local fl = S.Text(opt, 11, T.text)
-    fl:SetPoint("TOPLEFT", ab, "BOTTOMLEFT", 0, -14 - 4 * 24 - 3)
+    fl:SetPoint("TOPLEFT", ab, "BOTTOMLEFT", 0, -14 - 5 * 24 - 3)
     fl:SetText("Text font")
     opt.font = S.Dropdown(opt, 170, 18, function()
         return { { "clean", "Clean (sharper)" }, { "classic", "Classic (Friz Quadrata)" } }

@@ -144,6 +144,21 @@ function R.Set(id, state, crafter)
     if r.cr ~= old then r.ms, r.mp = nil, nil end
     r.rev = math.max(GetServerTime(), (r.rev or 0) + 1)
     Changed(r)
+    if GH.db.settings.reqTell and GH.GuildChat then
+        local text = R.ChatLine(r)
+        if text then GH.GuildChat.Say(text) end
+    end
+end
+
+-- guild chat line for a request you just claimed or marked done (Options, off by default)
+function R.ChatLine(r)
+    local me = GH.Me()
+    if r.st ~= "claimed" and r.st ~= "done" then return nil end
+    local what = ("%dx %s"):format(r.n or 1, GH.Index and GH.Index.RecipeName(r.rc) or ("recipe " .. r.rc))
+    if r.st == "claimed" then return r.cr == me and ("Claimed: %s for %s."):format(what, GH.Short(r.by)) or nil end
+    if not r.cr then return nil end
+    if r.by == me then return ("Done: %s, made by %s."):format(what, GH.Short(r.cr)) end
+    return ("Done: %s for %s."):format(what, GH.Short(r.by))
 end
 
 -- What the current character may do with a request: list of { label, fn }
