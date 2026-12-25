@@ -401,6 +401,7 @@ function C.SendRequest(r, delay)
             cur.st, cur.cr and OutName(cur.cr) or "", GH.To36(rev) }, "~")
         Push(text, function() return pendingReq[id] == rev end, function() pendingReq[id] = nil end, nil, true)
         if cur.dl then Push("Q~" .. id .. "~" .. cur.dl, nil, nil, nil, true) end
+        if cur.hm then Push("Q~" .. id .. "~h", nil, nil, nil, true) end   -- has the materials (1.9.8+)
     end)
 end
 
@@ -450,6 +451,9 @@ function C.SendRequests(list, delay)
             len = len + #pc.text + 1
         end
         Flush(batch)
+        for _, pc in ipairs(pieces) do
+            if g.requests[pc.id] and g.requests[pc.id].hm then Push("Q~" .. pc.id .. "~h", nil, nil, nil, true) end
+        end
     end)
 end
 

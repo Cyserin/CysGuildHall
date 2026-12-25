@@ -4,6 +4,8 @@
 -- they carry (bags + bank). You get a small window: what the craft needs, what you
 -- have, what the crafter has, and what is still short between you two.
 -- The crafter re-sends when their counts change while the request is active.
+-- 1.9.8+: the requester sends theirs the same way until the materials are ready, so crafters
+-- see what is there and what they would have to fill (r.ms = crafter's, r.mr = requester's).
 --------------------------------------------------------------------------------
 local GH = CysGuildHall
 local S = GH.Style
@@ -34,7 +36,7 @@ local function Name(id)
 end
 
 --------------------------------------------------------------------------------
--- Crafter side: send my counts for requests I claimed
+-- Send my counts for requests I claimed, and for the ones I placed
 -- "S~id~time~item.count,item.count" (numbers base 36)
 --------------------------------------------------------------------------------
 local sent = {}   -- [id] = { sig, at }
@@ -51,7 +53,9 @@ local function Snapshot(r)
 end
 
 local function SendStock(r, force)
-    if not (GH.Comm and GH.Comm.Push) or not r or r.cr ~= Me() or not GH.Requests.IsActive(r) then return end
+    if not (GH.Comm and GH.Comm.Push) or not r or not GH.Requests.IsActive(r) then return end
+    local side = r.cr == Me() and "ms" or r.by == Me() and r.st ~= "ready" and "mr"
+    if not side then return end
     local parts, sig = Snapshot(r)
     if #parts == 0 then return end
     local last = sent[r.id]
@@ -59,14 +63,18 @@ local function SendStock(r, force)
     if last and last.sig == sig and not (force and now - last.at > RESEND) then return end
     sent[r.id] = { sig = sig, at = now }
     local t = GetServerTime()
-    r.ms = { t = t, c = {} }
-    for _, rg in ipairs((Reagents(r))) do r.ms.c[rg[1]] = Count(rg[1]) end
+    r[side] = { t = t, c = {} }
+    for _, rg in ipairs((Reagents(r))) do r[side].c[rg[1]] = Count(rg[1]) end
     GH.Comm.Push(table.concat({ "S", r.id, GH.To36(t), table.concat(parts, ",") }, "~"))
 end
 
 local function MyClaims(force)
     for _, r in ipairs(GH.Requests.All()) do
-        if r.cr == Me() and GH.Requests.IsActive(r) then SendStock(r, force) end
+        if (r.cr == Me() or r.by == Me()) and GH.Requests.IsActive(r) then
+            -- had everything when asking, used some of it since
+            if r.by == Me() and r.hm and r.hmAuto and r.st ~= "ready" and not GH.Requests.HasMats(r.rc, r.n) then GH.Requests.ChangeMats(r.id, false) end
+            SendStock(r, force)
+        end
     end
 end
 M.Resend = function() MyClaims(true) end
@@ -83,21 +91,22 @@ GH.On("BAG_UPDATE_DELAYED", function()
 end)
 
 --------------------------------------------------------------------------------
--- Requester side: incoming counts
+-- The other side's counts coming in
 --------------------------------------------------------------------------------
 function M.Receive(text, sender)
     local id, t36, body = text:match("^S~([^~]+)~(%w+)~(.*)$")
     if not id then return end
     local r = Req(id)
     local t = GH.From36(t36)
-    if not r or not t or r.cr ~= sender then return end
-    if r.ms and (r.ms.t or 0) > t then return end
+    local side = r and (r.cr == sender and "ms" or r.by == sender and "mr")
+    if not side or not t then return end
+    if r[side] and (r[side].t or 0) > t then return end
     local c = {}
     for item, n in body:gmatch("(%w+)%.(%w+)") do
         local iid, cnt = GH.From36(item), GH.From36(n)
         if iid and cnt then c[iid] = cnt end
     end
-    r.ms = { t = t, c = c }
+    r[side] = { t = t, c = c }
     GH.Fire("REQUESTS", id)
 end
 

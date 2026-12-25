@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.8",
+        added = {
+            "Open recipe, a button on Crafting and Requests for recipes you know: it opens your profession window on that recipe. On a request you claimed it turns into Craft once the materials are in your bags.",
+            "Requests show how many of the materials the person asking has, and what they still need. If yours are on an alt, press I have the materials on your open request.",
+        },
+    },
     { version = "1.9.7",
         added = {
             "Tell guild chat when I claim or finish a craft request (Options, off until you turn it on): one line with what was asked for and by whom.",

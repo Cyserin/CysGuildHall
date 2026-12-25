@@ -1453,6 +1453,18 @@ local function OpenProf(pid)
         GH.Print(("open your %s window, then press Craft."):format(GH.ProfName(pid)))
     end
 end
+-- your profession window, on this recipe. The game answers with an event, so its window has to
+-- be loaded first; when nothing opens, the profession alone is tried.
+local function OpenRecipe(id, pid)
+    if InCombatLockdown() then GH.Print("you can't do that in combat."); return end
+    local T = C_TradeSkillUI
+    if not (T and T.OpenRecipe) then OpenProf(pid); return end
+    if C_AddOns and C_AddOns.LoadAddOn then pcall(C_AddOns.LoadAddOn, "Blizzard_Professions") end
+    if not pcall(T.OpenRecipe, id) then OpenProf(pid); return end
+    C_Timer.After(0.7, function()
+        if not InCombatLockdown() and not GH.Prof.IsOpen(pid) then OpenProf(pid) end
+    end)
+end
 
 function PaintDetail()
     local T = S.T()
@@ -1618,6 +1630,10 @@ function PaintDetail()
     d.plus:SetShown(not req)
     d.makeLabel:SetText(req and "Quantity" or "Make")
     d.mats:SetShown(req and req.by == GH.Me() and req.cr and req.cr ~= GH.Me() and GH.Requests.IsActive(req) and req.st ~= "open" and true or false)
+    -- a request whose requester has (or sent) them: shown as full, unless your own bags say more
+    local covered = req and req.by ~= GH.Me() and GH.Requests.Covered(req) or (req and req.st == "done") or false
+    local theirs = req and not covered and req.by ~= GH.Me() and req.mr and req.mr.c or nil
+    local short = {}   -- what the crafter would have to fill
     local missing, bankCovers = 0, 0
     for i = 1, REAGENT_ROWS do
         local r = d.reagents[i]
@@ -1634,8 +1650,18 @@ function PaintDetail()
             -- what the guild bank holds (shared by whoever opened it last)
             local gb = GH.Bank and GH.Bank.Count(rid) or 0
             local gbText = gb > 0 and ("|cff6fb7ffBank %d|r    "):format(gb) or ""
-            if have >= need then
+            if covered and have < need then
+                r.right:SetText(("|cff58d873%d|r / %d"):format(need, need))
+                missing = missing + 1
+            elseif have >= need then
                 r.right:SetText(gbText .. ("|cff58d873%d|r / %d"):format(have, need))
+            elseif theirs then
+                -- the requester's count, with yours beside it
+                local t = theirs[rid] or 0
+                missing = missing + 1
+                r.right:SetText((have > 0 and ("|cffd6c49eyou have %d|r    "):format(have) or "")
+                    .. ("|cff%s%d|r / %d"):format(t >= need and "58d873" or "f0a04b", t, need))
+                if t < need then short[#short + 1] = ("%dx %s"):format(need - t, GH.Prof.ItemName(rid) or ("Item " .. rid)) end
             else
                 r.right:SetText(gbText .. ("|cfff0a04b%d|r / %d"):format(have, need))
                 missing = missing + 1
@@ -1646,9 +1672,10 @@ function PaintDetail()
         end
     end
     -- you know it: how many your bags make (the bank doesn't count for crafting)
-    local knowPid = not req and I.IKnow(id)
+    local known = I.IKnow(id)
+    local knowPid = not req and known
     local canCraft = 0
-    if knowPid and #reagents > 0 then
+    if known and #reagents > 0 then
         canCraft = math.huge
         for _, rg in ipairs(reagents) do
             canCraft = math.min(canCraft, math.floor((C_Item.GetItemCount(rg[1], false) or 0) / rg[2]))
@@ -1658,6 +1685,19 @@ function PaintDetail()
     if #reagents == 0 then
         d.status:SetText((c.o or c.n) and "No materials known for this recipe." or "Recipe details not available yet.")
         d.status:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    elseif covered and missing > 0 then
+        d.status:SetText(req.st == "done" and "" or req.st == "ready" and (GH.Short(req.by) .. " has sent the materials.")
+            or (GH.Short(req.by) .. " has all the materials."))
+        d.status:SetTextColor(T.green[1], T.green[2], T.green[3])
+    elseif theirs and missing > 0 then
+        if #short == 0 then
+            d.status:SetText(GH.Short(req.by) .. " has all the materials.")
+            d.status:SetTextColor(T.green[1], T.green[2], T.green[3])
+        else
+            local more = #short - 3
+            d.status:SetText(("%s still needs %s%s."):format(GH.Short(req.by), table.concat(short, ", ", 1, math.min(3, #short)), more > 0 and (" and %d more"):format(more) or ""))
+            d.status:SetTextColor(T.warn[1], T.warn[2], T.warn[3])
+        end
     elseif missing == 0 then
         d.status:SetText("You have everything for this (bags + bank).")
         d.status:SetTextColor(T.green[1], T.green[2], T.green[3])
@@ -1665,6 +1705,21 @@ function PaintDetail()
         local gbNote = bankCovers > 0 and (" The guild bank has enough of %d."):format(bankCovers) or ""
         d.status:SetText(("You are missing %d of %d materials."):format(missing, #reagents) .. gbNote)
         d.status:SetTextColor(T.warn[1], T.warn[2], T.warn[3])
+    end
+
+    -- top right, when you know the recipe: open it in your profession window; with that open and
+    -- the materials in your bags, craft it from here (a request you claimed)
+    local p = d.profBtn
+    local own = req and GH.Requests.IsActive(req) and req.cr == GH.Me()
+    local show = known and (own or (req and req.st == "open") or (not req and canCraft == 0)) and true or false
+    p:SetShown(show)
+    d.name:SetPoint("RIGHT", show and p or d.box, show and "LEFT" or "RIGHT", show and -8 or -12, 0)
+    if show then
+        local n = c.o and math.min(make, canCraft) or 1   -- an enchant goes on one item at a time
+        p.craft = own and canCraft > 0 and GH.Prof.IsOpen(known) and n or nil
+        p.id, p.pid = id, known
+        if p.craft then S.Primary(p) else S.Plain(p) end
+        p:SetLabel(p.craft and (c.o and ("Craft %dx"):format(n) or "Craft") or "Open recipe")
     end
 
     -- action strip
@@ -1683,6 +1738,10 @@ function PaintDetail()
         local acts = GH.Requests.Actions(req)
         SetButton(d.btnA, acts[1])
         SetButton(d.btnB, acts[2])
+        if req.st == "claimed" and req.cr == GH.Me() and canCraft >= make then
+            d.actText:SetText("Claimed by you - your bags have the materials")
+            d.actText:SetTextColor(T.green[1], T.green[2], T.green[3])
+        end
     elseif knowPid and canCraft > 0 then
         local n = math.min(make, canCraft)
         d.actText:SetText(("You know this: your bags make %d."):format(canCraft))
@@ -1690,7 +1749,7 @@ function PaintDetail()
         if GH.Prof.IsOpen and GH.Prof.IsOpen(knowPid) then
             SetButton(d.btnA, { ("Craft %dx"):format(n), function() CraftNow(id, n) end })
         else
-            SetButton(d.btnA, { "Open " .. GH.ProfName(knowPid), function() OpenProf(knowPid) end })
+            SetButton(d.btnA, { "Open " .. GH.ProfName(knowPid), function() OpenRecipe(id, knowPid) end })
         end
         SetButton(d.btnB, nil)
     elseif knowPid and missing == 0 and #reagents > 0 then
@@ -2887,6 +2946,26 @@ local function Build()
     end)
     d.dlDrop:HookScript("OnLeave", function() GameTooltip:Hide() end)
     d.dlDrop:Hide()
+    d.profBtn = S.Button(inner, 84, 18, "Open recipe")
+    d.profBtn:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -12, -10)
+    d.profBtn:SetScript("OnClick", function(b)
+        if b.craft then CraftNow(b.id, b.craft) else OpenRecipe(b.id, b.pid) end
+    end)
+    d.profBtn:HookScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_TOP")
+        local prof = GH.ProfName(b.pid)
+        if b.craft then
+            local c = GH.Prof.Resolve(b.id) or {}
+            GameTooltip:SetText("Craft it now", 1, 1, 1)
+            if not c.o then GameTooltip:AddLine("For a guildmate's item: open the trade first, press this, then click the item in the trade window.", 0.84, 0.77, 0.62, true) end
+        else
+            GameTooltip:SetText("Open your " .. prof .. " on this recipe", 1, 1, 1)
+            GameTooltip:AddLine("Once you've claimed a request and the materials are in your bags, this turns into Craft.", 0.84, 0.77, 0.62, true)
+        end
+        GameTooltip:Show()
+    end)
+    d.profBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    d.profBtn:Hide()
     -- officers (Crafting tab): start a raid prep target for this item
     d.prepBtn = S.Button(inner, 84, 18, "Raid target")
     d.prepBtn:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -12, -32)

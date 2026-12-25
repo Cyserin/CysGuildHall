@@ -111,6 +111,16 @@ function R.ActiveCount()
     return n
 end
 
+-- Does the current character have everything for it (bags + bank)?
+function R.HasMats(recipeID, n)
+    local c = GH.Prof.Resolve(recipeID)
+    if not c or not c.r or #c.r == 0 then return false end
+    for _, rg in ipairs(c.r) do
+        if (C_Item.GetItemCount(rg[1], true) or 0) < rg[2] * (n or 1) then return false end
+    end
+    return true
+end
+
 local function Changed(r)
     GH.Fire("REQUESTS", r.id)
     if GH.Comm then GH.Comm.SendRequest(r) end
@@ -129,9 +139,13 @@ function R.New(recipeID, qty, dl)
     local now = GetServerTime()
     local id = GH.To36(now) .. GH.To36(GH.db.reqSeq) .. "." .. GH.Bare(GH.Me())
     local r = { id = id, rc = recipeID, n = math.max(1, qty or 1), by = GH.Me(), at = now, st = "open", rev = now,
-        dl = R.DELIVERY[dl or ""] and dl or nil }
+        dl = R.DELIVERY[dl or ""] and dl or nil,
+        hm = R.HasMats(recipeID, math.max(1, qty or 1)) or nil }   -- the requester has the materials
+    r.hmAuto = r.hm   -- seen in your bags, not said with the button
     l[id] = r
     Changed(r)
+    -- how many of each material I have, for the crafters
+    C_Timer.After(1, function() if GH.Mats then GH.Mats.Resend() end end)
     return r
 end
 
@@ -170,7 +184,9 @@ function R.Actions(r)
     local can = R.ICanMake(r.rc)
     if r.st == "open" then
         if can and not mine then acts[#acts + 1] = { "Claim", function() R.Set(r.id, "claimed", me) end } end
+        if mine and not r.hm then acts[#acts + 1] = { "I have the materials", function() R.ChangeMats(r.id, true) end } end
         if mine then acts[#acts + 1] = { "Cancel", function() R.Set(r.id, "cancelled") end } end
+        if mine and r.hm then acts[#acts + 1] = { "I don't have the materials", function() R.ChangeMats(r.id, false) end } end
     elseif r.st == "claimed" then
         if mine then acts[#acts + 1] = { "Mats ready", function() R.Set(r.id, "ready") end } end
         if crafter then
@@ -205,13 +221,16 @@ function R.MatsFrom(r)
     local all, some = CrafterCover(r)
     if all and r.st ~= "ready" then return r.cr, GH.Short(r.cr) .. " (crafter has them)" end
     if r.st == "ready" or r.st == "done" then return r.by, GH.Short(r.by) .. " (sent)" end
-    return r.by, GH.Short(r.by) .. (some and " (crafter has some)" or "")
+    return r.by, GH.Short(r.by) .. (r.hm and " (has them)" or some and " (crafter has some)" or "")
 end
+-- the requester's side is covered: they said so (or had everything when asking), or sent them
+function R.Covered(r) return r and (r.hm or r.st == "ready" or r.st == "done") and true or false end
 function R.MatsText(r)
     local all, some = CrafterCover(r)
     local by, cr = GH.Short(r.by), r.cr and GH.Short(r.cr)
     if all and r.st ~= "ready" then return ("Mats: %s, the crafter, already has all of them."):format(cr) end
     if r.st == "ready" or r.st == "done" then return ("Mats: %s sent them to %s."):format(by, cr or "the crafter") end
+    if r.hm then return ("Mats: %s has all of them."):format(by) end
     if some then return ("Mats: %s brings them; %s has some already."):format(by, cr) end
     return ("Mats: %s brings them to the crafter."):format(by)
 end
@@ -230,6 +249,7 @@ end
 --------------------------------------------------------------------------------
 local told = {}
 local dlWaiting = {}   -- [id] = delivery that arrived before its request
+local hmWaiting = {}   -- the same for "has the materials"
 
 -- Requests you can make arrive in bursts at login: gathered for a moment, then one note
 -- for a single request or one summary line + one pop-up for several
@@ -244,7 +264,11 @@ local function FlushCanMake()
         local r, name, who = list[1].r, list[1].name, list[1].who
         local dl = R.DeliveryText(r)
         if set.notify then
-            GH.Print(("%s asks for %dx %s%s - %s. |cffe8b54a/guildhall requests|r opens the list."):format(GH.Short(r.by), r.n, name, dl and (" (" .. dl .. ")") or "", who))
+            local notes = {}
+            if dl then notes[#notes + 1] = dl end
+            if r.hm then notes[#notes + 1] = "has the materials" end
+            GH.Print(("%s asks for %dx %s%s - %s. |cffe8b54a/guildhall requests|r opens the list."):format(GH.Short(r.by), r.n, name,
+                #notes > 0 and (" (" .. table.concat(notes, ", ") .. ")") or "", who))
         end
         -- pop-up only for requests placed in the last 30 minutes (not old ones synced at login)
         if GH.Toast and GH.Toast.Request and GetServerTime() - (r.at or 0) < 1800 then GH.Toast.Request(r, name, who) end
@@ -279,6 +303,13 @@ local function Notify(r)
 end
 
 function R.SetDelivery(id, dl)
+    -- "h" / "x" in the same message: the requester has the materials, or not (1.9.8+)
+    if dl == "h" or dl == "x" then
+        local r, hm = R.Get(id), dl == "h" or nil
+        if not r then hmWaiting[id] = hm; return end
+        if r.hm ~= hm then r.hm = hm; GH.Fire("REQUESTS", id) end
+        return
+    end
     if not R.DELIVERY[dl] then return end
     local r = R.Get(id)
     if not r then dlWaiting[id] = dl; return end
@@ -302,6 +333,16 @@ function R.ChangeDelivery(id, dl)
     Changed(r)
 end
 
+-- Requester: "I have the materials" on an open request
+function R.ChangeMats(id, has)
+    local r = R.Get(id)
+    if not r or r.by ~= GH.Me() or not R.IsActive(r) then return end
+    r.hm, r.hmAuto = has and true or nil, nil
+    r.rev = math.max(GetServerTime(), (r.rev or 0) + 1)
+    Changed(r)
+    if not has and GH.Comm then GH.Comm.Push("Q~" .. id .. "~x", nil, nil, nil, true) end
+end
+
 function R.Receive(r)
     if not VALID[r.st] or not r.rc or not r.n or r.n < 1 then return end
     local l = List()
@@ -314,6 +355,10 @@ function R.Receive(r)
     -- delivery travels in its own message (older versions ignore it)
     r.dl = r.dl or (have and have.dl) or dlWaiting[r.id]
     dlWaiting[r.id] = nil
+    r.mr = have and have.mr   -- the requester's material counts
+    r.hmAuto = have and have.hmAuto
+    r.hm = (have and have.hm) or hmWaiting[r.id]
+    hmWaiting[r.id] = nil
     l[r.id] = r
     GH.Fire("REQUESTS", r.id)
     Notify(r)

@@ -2,6 +2,14 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.8
+- **Open recipe button** on Crafting and on Requests, for every recipe your character knows: it opens your profession window right on that recipe.
+- **Craft a request from Guild Hall**: when you've claimed it, the profession window is open and the materials are in your bags, that button turns into Craft. For an enchant on someone else's item, open the trade first, press Craft, then click the item in the trade window.
+- **Requests show if the person asking has the materials.** Crafters see how many of each one they have in bags and bank, and what they still need, before claiming it. It updates while they play.
+  - If the materials are somewhere else, like on an alt, they can press "I have the materials" on their open request. It then shows as full.
+  - Both sides need 1.9.8 for this.
+- A finished request no longer says that you're missing its materials.
+
 ## 1.9.7
 - **Craft requests in guild chat**: one line when you claim a request and one when it's done, with what was asked for and by whom, like "Claimed: 2x Flask of the Titans for Bob Smith." Off until you turn it on in Options, and it only speaks for your own requests and claims.
 - **Shopping list** closes together with the Guild Hall window. At the auction house it stays open.
