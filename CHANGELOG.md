@@ -2,6 +2,12 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.4
+- **Raid seats: a tentative core raider's seat is held until 24 hours before the raid** (optional, with the Discord sign-up bot connected to a raid audit page). The Discord post shows them in their role with a star and "held", and says until when.
+  - If they haven't signed up by then, the seat goes to the next in line. A tentative core raider who signs up after that waits in line and doesn't push anyone out.
+  - Invite + groups gives out the seats by the same rules and marks a held seat.
+  - For this, paste the new `DiscordPoster/worker.js` into Cloudflare and restart the Discord poster on your PC. Without raid teams nothing changes.
+
 ## 1.9.3
 - **Invite + groups knows the seats of your raid teams** (optional, with the Discord sign-up bot connected to a raid audit page). It ticks everyone who has a seat, by the same rules as the Discord post: core raiders first, then the tanks and healers still needed, then damage.
   - Core raiders have a star, everyone without a seat shows their place on the waitlist, and the line beside Invite says how many seats are taken and what is still open.

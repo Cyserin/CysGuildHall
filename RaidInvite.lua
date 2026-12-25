@@ -118,11 +118,62 @@ end
 
 local function Hand(p) return picks[state.key] and picks[state.key][p.low] end
 
+-- Hands out the seats to a list of { p, i, k, r, own }: core (k below 1), ticked by hand, tanks and
+-- healers up to the numbers wanted, then damage. Returns who got one, how many, open, the rest, roles.
+local function Fill(plan, people)
+    local rest, got = {}, {}
+    for i, x in ipairs(people) do rest[i] = x end
+    table.sort(rest, function(a, b) if a.k ~= b.k then return a.k < b.k end return a.i < b.i end)
+    local seated, has = 0, { T = 0, H = 0, F = 0 }
+    local function Take(f, max)
+        local n, keep = 0, {}
+        for _, x in ipairs(rest) do
+            if n < max and seated < plan.size and f(x) then
+                n, seated, got[x] = n + 1, seated + 1, true
+                if has[x.r] then has[x.r] = has[x.r] + 1 end
+            else
+                keep[#keep + 1] = x
+            end
+        end
+        rest = keep
+        return n
+    end
+    Take(function(x) return x.k < 1 end, 99)
+    Take(function(x) return x.own end, 99)
+    local open, spare = { T = 0, H = 0, D = 0 }, has.F
+    for _, want in ipairs({ { "T", plan.tanks or 0 }, { "H", plan.healers or 0 } }) do
+        local r = want[1]
+        local need = math.max(0, want[2] - has[r])
+        for k = 1, 25 do
+            -- late core (5) only where no core flex covers it already
+            local cover = k == 5 and spare or 0
+            if need > cover then need = need - Take(function(x) return x.k == k and x.r == r end, need - cover) end
+            if need > cover then need = need - Take(function(x) return x.k == k and x.r == "F" end, need - cover) end
+        end
+        local cover = math.min(spare, need)
+        spare, need = spare - cover, need - cover
+        open[r] = need
+    end
+    open.T = math.min(open.T, plan.size - seated)
+    open.H = math.min(open.H, plan.size - seated - open.T)
+    Take(function(x) return x.r ~= "T" and x.r ~= "H" end, math.max(0, plan.size - seated - open.T - open.H))
+    open.D = math.max(0, plan.size - seated - open.T - open.H)
+    return got, seated, open, rest, has
+end
+
+-- when a tentative core raider changed the answer after the held seats opened up; else nil
+local function LateAt(plan, low)
+    if not plan or not plan.late or GetServerTime() < (plan.cut or 0) then return nil end
+    return plan.late[(low:gsub("%-", " "))]
+end
+
 -- Who gets a seat. Same rules as seat() in DiscordPoster/worker.js and the raid planner on the
--- audit page: change all three. Core first, then tanks and healers up to the numbers wanted, then
--- damage; within each step raiders of the team, its bench, reserves, other teams, earlier sign-ups
--- first. Tentative and standby (when picked) only fill what is left after everyone going.
--- Sets p.core, p.seat, p.wait (place on the waitlist), p.why; returns taken, open = { T, H, D }, plan.
+-- audit page: change all three. Core first, then the held seats of tentative core (until plan.cut,
+-- 24 hours before the raid), then tanks and healers up to the numbers wanted, then damage; within
+-- each step raiders of the team, its bench, reserves, other teams, earlier sign-ups first. Late core
+-- never takes the seat of someone who signed up before, but keeps one that was still free then.
+-- Tentative and standby (when picked) only fill what is left after everyone going.
+-- Sets p.core, p.seat, p.held, p.wait (place on the waitlist), p.why; returns taken, open = { T, H, D }, plan.
 local function Seats(people)
     local plan, chars = SeatPlan()
     local mode = WhoMode()
@@ -134,56 +185,41 @@ local function Seats(people)
     end
     if mode == "every" then return nil end
     local most = mode == "all" and 3 or mode == "tent" and 2 or 1
-    local rest = {}
+    local hold = GetServerTime() < (plan.cut or 0)
+    local all = {}
     for _, p in ipairs(people) do
         local own, c = Hand(p), p.team
-        if own or (own == nil and p.b <= most and p.clash ~= 103) then
+        local b = p.b
+        if p.core and b == 2 and p.clash == 101 then b = 1 end   -- confirmed on Discord
+        local held = p.core and b == 2 and hold and own == nil and p.clash ~= 103
+        local late = p.core and b == 1 and LateAt(plan, p.low)
+        if own or held or (own == nil and b <= most and p.clash ~= 103) then
             local k = (not c or not c.team) and 3 or c.team ~= plan.team and 4 or c.core and 0 or c.main and 1 or 2
-            rest[#rest + 1] = { p = p, i = p.si, k = k + (p.b - 1) * 10, r = p.role or c and c.r, own = own }
+            k = held and 0.5 or late and 5 or k + (b - 1) * 10
+            all[#all + 1] = { p = p, i = p.si, k = k, r = p.role or c and c.r, own = own, late = late, held = held }
         end
     end
-    local function Order(a, b) if a.k ~= b.k then return a.k < b.k end return a.i < b.i end
-    table.sort(rest, Order)
-    local seated, has = 0, { T = 0, H = 0, F = 0 }
-    local function Take(f, max)
-        local n, keep = 0, {}
-        for _, x in ipairs(rest) do
-            if n < max and seated < plan.size and f(x) then
-                n, seated, x.p.seat = n + 1, seated + 1, true
-                if has[x.r] then has[x.r] = has[x.r] + 1 end
-            else
-                keep[#keep + 1] = x
-            end
+    table.sort(all, function(a, b) return a.i < b.i end)
+    for _, x in ipairs(all) do
+        if x.late then
+            local before = {}
+            for _, y in ipairs(all) do if y.i <= x.i then before[#before + 1] = y end end
+            if Fill(plan, before)[x] then x.k = 0.7 end
         end
-        rest = keep
-        return n
     end
-    Take(function(x) return x.k == 0 end, 99)
-    Take(function(x) return x.own end, 99)
-    local open, spare = { T = 0, H = 0, D = 0 }, has.F
-    for _, want in ipairs({ { "T", plan.tanks or 0 }, { "H", plan.healers or 0 } }) do
-        local r = want[1]
-        local need = math.max(0, want[2] - has[r])
-        for k = 1, 24 do
-            if need > 0 then need = need - Take(function(x) return x.k == k and x.r == r end, need) end
-            if need > 0 then need = need - Take(function(x) return x.k == k and x.r == "F" end, need) end
+    local got, seated, open, left, has = Fill(plan, all)
+    for x in pairs(got) do x.p.seat, x.p.held = true, x.held or nil end
+    local free, n = plan.size - seated, 0
+    for _, x in ipairs(left) do
+        if not x.held then   -- no seat left to hold: simply tentative
+            n = n + 1
+            x.p.wait = n
+            x.p.why = x.k == 0 and "every seat is taken by core raiders" or x.r == "T" and has.T >= (plan.tanks or 0) and "there are enough tanks"
+                or x.r == "H" and has.H >= (plan.healers or 0) and "there are enough healers"
+                or free > 0 and "the open seats are held for a tank or healer" or "the raid is full"
         end
-        local cover = math.min(spare, need)
-        spare, need = spare - cover, need - cover
-        open[r] = need
     end
-    open.T = math.min(open.T, plan.size - seated)
-    open.H = math.min(open.H, plan.size - seated - open.T)
-    Take(function(x) return x.r ~= "T" and x.r ~= "H" end, math.max(0, plan.size - seated - open.T - open.H))
-    local free = plan.size - seated
-    for i, x in ipairs(rest) do
-        x.p.wait = i
-        x.p.why = x.k == 0 and "every seat is taken by core raiders" or x.r == "T" and has.T >= (plan.tanks or 0) and "there are enough tanks"
-            or x.r == "H" and has.H >= (plan.healers or 0) and "there are enough healers"
-            or free > 0 and "the open seats are held for a tank or healer" or "the raid is full"
-    end
-    open.D = math.max(0, free - open.T - open.H)
-    return seated, open, plan, #rest
+    return seated, open, plan, n
 end
 
 local function Wanted(p, seats)
@@ -231,7 +267,10 @@ local function People()
     local out, byLow = {}, {}
     -- place in line like in the Discord post: the game's list first, then Discord by time
     local line, place = {}, {}
-    for i, p in ipairs(list) do line[i] = { p = p, i = i, at = p.dc and (tonumber(p.at) or 0) or -1 } end
+    local seatPlan = SeatPlan()
+    for i, p in ipairs(list) do
+        line[i] = { p = p, i = i, at = LateAt(seatPlan, Norm(p.full or p.name)) or p.dc and (tonumber(p.at) or 0) or -1 }
+    end
     table.sort(line, function(a, b) if a.at ~= b.at then return a.at < b.at end return a.i < b.i end)
     for i, x in ipairs(line) do place[x.p] = i end
     for _, p in ipairs(list) do
@@ -714,7 +753,7 @@ local function PaintRow(r, p)
     r.fill:SetShown(p.on)
     C.SetClassIcon(r.cls, p.class)
     C.SetRoleIcon(r.role, p.role)
-    r.name:SetText((p.core and STAR or "") .. (p.clash and "|cfff0a04b!|r " or "") .. GH.Short(p.full) .. (p.wait and "  |cffd6c49ewait " .. p.wait .. "|r" or "") .. (p.b == 2 and "  |cffffd100maybe|r" or p.b == 3 and "  |cffffd100standby|r" or ""))
+    r.name:SetText((p.core and STAR or "") .. (p.clash and "|cfff0a04b!|r " or "") .. GH.Short(p.full) .. (p.wait and "  |cffd6c49ewait " .. p.wait .. "|r" or "") .. (p.held and "  |cffffd100held|r" or p.b == 2 and "  |cffffd100maybe|r" or p.b == 3 and "  |cffffd100standby|r" or ""))
     r.name:SetTextColor(C.NameColor(p))
     r.where:SetText("|cff" .. p.hex .. p.text .. "|r")
     r:SetAlpha(p.on and 1 or 0.55)
@@ -845,6 +884,7 @@ local function RowTip(s)
     if p.lvl and p.lvl > 0 then GameTooltip:AddLine("Level " .. p.lvl, 1, 1, 1) end
     GameTooltip:AddLine(p.dc and "Signed up on Discord" or C.StatusOf(p), 0.84, 0.77, 0.62)
     if p.core then GameTooltip:AddLine("Core raider: seated first", 1, 0.82, 0) end
+    if p.held then GameTooltip:AddLine("Tentative: the seat is held until 24 hours before the raid.", 1, 0.82, 0, true) end
     if p.wait then GameTooltip:AddLine(("Number %d on the waitlist: %s."):format(p.wait, p.why), 1, 0.82, 0, true) end
     if p.clash then GameTooltip:AddLine("Different answer on Discord: " .. C.ClashText(p) .. ". The calendar doesn't say which is newer.", 0.94, 0.63, 0.29, true) end
     if p.unknown then GameTooltip:AddLine("This name was typed in on Discord and nobody in the guild has it. Ask who it is, then invite them by hand.", 1, 0.38, 0.38, true) end
@@ -1011,7 +1051,7 @@ function R.Build(frame)
         Paint()
     end)
     panel.who:SetPoint("LEFT", panel.event, "RIGHT", 6, 0)
-    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one. With raid teams set up, seats go to core raiders first, then the tanks and healers still needed, then damage. Taking the tick off someone gives the seat to the next in line.")
+    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one. With raid teams set up, seats go to core raiders first (a tentative one's seat is held until 24 hours before the raid), then the tanks and healers still needed, then damage. Taking the tick off someone gives the seat to the next in line.")
 
     panel.head = S.Heading(panel, "Invite list")
     panel.head:SetPoint("TOPLEFT", 17, -40)

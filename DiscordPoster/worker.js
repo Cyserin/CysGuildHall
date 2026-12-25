@@ -9,7 +9,8 @@
 //
 // Raid teams (optional): with TEAMS_URL set, the post gives out the seats of a raid.
 // Core raiders of the team always get one, then the tanks and healers still needed,
-// then damage. Everyone else is on a waitlist. The raid planner on the audit page
+// then damage. Everyone else is on a waitlist. A core raider who says tentative keeps
+// a held seat until 24 hours before the raid. The raid planner on the audit page
 // reads the same sign-ups from GET /raids (character names only, no Discord accounts).
 //
 // Cloudflare settings (Worker > Settings):
@@ -49,6 +50,11 @@ function normRole(r) { if (r === "D") return "M"; return ROLE_NAME[r] ? r : null
 const STATUS_TEXT = { going: "signed up", tentative: "tentative", out: "not coming", removed: "removed" };
 
 export default {
+  // optional: with a Cron Trigger on the Worker, held seats open on time even when nobody is around
+  async scheduled(event, env, ctx) {
+    await init(env.DB);
+    await refreshPosts(env);
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
@@ -87,6 +93,8 @@ async function init(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS signups (key TEXT, user TEXT, char TEXT, class TEXT, role TEXT, status TEXT, t INTEGER, PRIMARY KEY (key, user))"),
     db.prepare("CREATE TABLE IF NOT EXISTS users (user TEXT PRIMARY KEY, char TEXT, class TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)"),
+    // tentative people who changed their answer after the held seats opened up (t = when)
+    db.prepare("CREATE TABLE IF NOT EXISTS late (key TEXT, char TEXT, t INTEGER, PRIMARY KEY (key, char))"),
   ]);
   // since = place in line; databases from before 1.9.2 don't have it yet
   const cols = (await db.prepare("PRAGMA table_info(signups)").all()).results || [];
@@ -112,7 +120,35 @@ async function getEvent(env, key) {
   const row = await env.DB.prepare("SELECT * FROM events WHERE key = ?").bind(key).first();
   if (!row) return null;
   row.gameObj = JSON.parse(row.game || "{}");
+  row.late = await getLate(env, key);
   return row;
+}
+
+async function getLate(env, key) {
+  const r = await env.DB.prepare("SELECT char, t FROM late WHERE key = ?").bind(key).all();
+  return Object.fromEntries((r.results || []).map((x) => [x.char, x.t]));
+}
+
+// Call after an answer changed, with everyone's answers from before (merge()). From HOLD on,
+// a tentative raider who changes the answer has no first claim on a seat anymore.
+async function markLate(env, ev, before) {
+  const now = Math.floor(Date.now() / 1000);
+  if (now < ev.gameObj.at - HOLD) {
+    // moved to a later day: everyone starts fresh
+    if (Object.keys(ev.late).length) await env.DB.prepare("DELETE FROM late WHERE key = ?").bind(ev.key).run();
+    ev.late = {};
+    return;
+  }
+  const answers = (list) => new Map(list.map((p) => [p.n.toLowerCase(), p.b]));
+  const was = answers(before);
+  const is = answers(merge(ev.gameObj, await getSignups(env, ev.key), ev.saved));
+  for (const k of new Set([...was.keys(), ...is.keys()])) {
+    const left = was.get(k) === "tentative" && is.get(k) !== "tentative";
+    const back = ev.late[k] && is.get(k) === "going" && was.get(k) !== "going";
+    if (!left && !back) continue;
+    ev.late[k] = now;
+    await env.DB.prepare("INSERT OR REPLACE INTO late (key, char, t) VALUES (?, ?, ?)").bind(ev.key, k, now).run();
+  }
 }
 
 async function getSignups(env, key) {
@@ -176,7 +212,8 @@ async function fillClasses(env, roster, now) {
 // Raid teams (roster.json of the raid audit page) and seats
 // -----------------------------------------------------------------------------
 const TEAMS_EVERY = 60;  // seconds between two looks at roster.json
-const LOOK = 3;  // raise it when the look of the post changes: open posts are redone once after a deploy
+const HOLD = 24 * 3600;  // a tentative core raider's seat is held until this long before the raid
+const LOOK = 4;  // raise it when the look of the post changes: open posts are redone once after a deploy
 const CORE_MARK = "⭐";
 const TEAM_ROLE = { tank: "T", heal: "H", melee: "M", ranged: "R" };
 
@@ -244,16 +281,30 @@ function planOf(g, teams) {
 
 // Same rules in the raid planner (lineup() in the audit page's index.html) and in Guild Hall
 // (Seats() in RaidInvite.lua): change all three.
-// Core first, always. Then tanks and healers up to the numbers wanted, then damage.
-// Within each step: raiders of this team, its bench, reserves, other teams; earlier sign-ups first.
+// Core first, always; then the held seats of tentative core. Then tanks and healers up to the
+// numbers wanted, then damage. Within each step: raiders of this team, its bench, reserves,
+// other teams; earlier sign-ups first.
+// line = people in line, in order: { n, r, held, late }. A late core raider (was tentative when the
+// held seats opened up) never takes the seat of someone who signed up before, but keeps a seat
+// that was still free then.
 // Returns null when the team has no core: then the post has no seats.
-function seat(plan, teams, going) {
+function seat(plan, teams, line) {
   if (!plan || !Object.values(teams.chars).some((c) => c.team === plan.team && c.core)) return null;
   const rank = (c) => !c || c.team === null ? 3 : c.team !== plan.team ? 4 : c.core ? 0 : c.main ? 1 : 2;
-  let rest = going.map((p, i) => {
+  const all = line.map((p, i) => {
     const c = teams.chars[p.n.toLowerCase()];
-    return { p, i, k: rank(c), r: p.r || (c && c.r) || null };
-  }).sort((a, b) => a.k - b.k || a.i - b.i);
+    const k = rank(c);
+    return { p, i, core: k === 0, held: k === 0 && !!p.held, late: k === 0 && !!p.late,
+      k: k !== 0 ? k : p.late ? 5 : p.held ? 0.5 : 0, r: p.r || (c && c.r) || null };
+  }).filter((x) => x.held || !x.p.held);
+  for (const x of all) {
+    if (x.late && fill(plan, all.filter((y) => y.i <= x.i)).seated.includes(x)) x.k = 0.7;
+  }
+  return fill(plan, all);
+}
+
+function fill(plan, people) {
+  let rest = people.slice().sort((a, b) => a.k - b.k || a.i - b.i);
   const seated = [];
   const free = () => plan.size - seated.length;
   const take = (f, max) => {
@@ -264,7 +315,7 @@ function seat(plan, teams, going) {
     });
     return n;
   };
-  take((x) => x.k === 0, 99);
+  take((x) => x.k < 1, 99);
   const has = (r) => seated.filter((x) => x.r === r).length;
   const open = [];
   let spare = has("F");
@@ -274,6 +325,8 @@ function seat(plan, teams, going) {
       need -= take((x) => x.k === k && x.r === r, need);
       need -= take((x) => x.k === k && x.r === "F", need);
     }
+    // late core only where no core flex covers it already
+    for (const w of [r, "F"]) need -= take((x) => x.k === 5 && x.r === w, Math.max(0, need - spare));
     const cover = Math.min(spare, need);
     spare -= cover;
     need -= cover;
@@ -281,7 +334,8 @@ function seat(plan, teams, going) {
   }
   open.length = Math.min(open.length, free());
   take((x) => x.r !== "T" && x.r !== "H", Math.max(0, free() - open.length));
-  const wait = rest.map((x) => Object.assign(x, {
+  // no seat left to hold: they're simply tentative
+  const wait = rest.filter((x) => !x.held).map((x) => Object.assign(x, {
     why: x.k === 0 ? "every seat is taken by core raiders"
       : x.r === "T" && has("T") >= plan.tanks ? "there are enough tanks"
       : x.r === "H" && has("H") >= plan.healers ? "there are enough healers"
@@ -292,11 +346,23 @@ function seat(plan, teams, going) {
   return { seated: seated.sort((a, b) => a.i - b.i), wait, open };
 }
 
+// Everyone's answer, with held / late set, late ones at the place in line of their late answer
+function answers(ev, signups) {
+  const now = Math.floor(Date.now() / 1000);
+  const hold = now < ev.gameObj.at - HOLD;
+  const since = new Map(signups.slice().reverse().map((s) => [s.char.toLowerCase(), s.since || s.t]));
+  return merge(ev.gameObj, signups, ev.saved).map((p, i) => {
+    const late = !hold && p.b === "going" && ev.late[p.n.toLowerCase()];
+    const o = late || (p.game ? -1 : since.get(p.n.toLowerCase()) || 0);
+    return { p: Object.assign(p, hold && p.b === "tentative" ? { held: true } : null, late ? { late: true } : null), o, i };
+  }).sort((a, b) => a.o - b.o || a.i - b.i).map((x) => x.p);
+}
+
 function seatsOf(ev, signups, teams) {
   const plan = planOf(ev.gameObj, teams);
   if (!plan) return null;
-  const L = seat(plan, teams, merge(ev.gameObj, signups, ev.saved).filter((p) => p.b === "going"));
-  return L && Object.assign(L, { plan });
+  const L = seat(plan, teams, answers(ev, signups).filter((p) => p.b === "going" || p.held));
+  return L && Object.assign(L, { plan, cut: ev.gameObj.at - HOLD });
 }
 
 // roster.json changed: bring the posts of upcoming raids up to date
@@ -304,9 +370,11 @@ async function refreshPosts(env) {
   try {
     const teams = await getTeams(env, true);
     if (!teams) return;
-    const mark = LOOK + JSON.stringify(teams);
-    if (await getKv(env, "teamsPosted") === mark) return;
     const now = Math.floor(Date.now() / 1000);
+    // raids whose held seats opened up since the last look
+    const opened = (await env.DB.prepare("SELECT key FROM events WHERE at > ? AND at <= ? AND msg IS NOT NULL ORDER BY key").bind(now - 3600, now + HOLD).all()).results || [];
+    const mark = LOOK + opened.map((e) => e.key).join() + JSON.stringify(teams);
+    if (await getKv(env, "teamsPosted") === mark) return;
     const rows = (await env.DB.prepare("SELECT key FROM events WHERE at > ? AND msg IS NOT NULL").bind(now - 3600).all()).results || [];
     for (const row of rows) {
       const ev = await getEvent(env, row.key);
@@ -332,7 +400,8 @@ async function raids(env, ctx) {
     const plan = ev && !ev.gameObj.cancelled && planOf(ev.gameObj, teams);
     if (!plan) continue;
     events.push({ key: ev.key, title: ev.gameObj.title, at: ev.gameObj.at, team: plan.team, size: plan.size, tanks: plan.tanks, healers: plan.healers,
-      who: merge(ev.gameObj, await getSignups(env, ev.key), ev.saved).map((p) => ({ n: p.n, c: p.c, r: p.r, b: p.b })) });
+      hold: ev.gameObj.at - HOLD,
+      who: answers(ev, await getSignups(env, ev.key)).map((p) => ({ n: p.n, c: p.c, r: p.r, b: p.b, late: p.late })) });
   }
   return json({ events }, 200, open);
 }
@@ -381,7 +450,8 @@ function merge(game, signups, saved) {
       cur.r = normRole(s.role);
     }
   }
-  return order.map((k) => map.get(k)).filter((p) => p.b !== "removed" && p.b !== "none");
+  const game1 = new Set((game.who || []).filter((p) => p && p.n).map((p) => p.n.toLowerCase()));
+  return order.map((k) => Object.assign(map.get(k), { game: game1.has(k) })).filter((p) => p.b !== "removed" && p.b !== "none");
 }
 
 function render(ev, signups, env, teams) {
@@ -390,11 +460,12 @@ function render(ev, signups, env, teams) {
   const now = Math.floor(Date.now() / 1000);
   const who = merge(g, signups, ev.saved);
   const going = who.filter((p) => p.b === "going");
-  const tent = who.filter((p) => p.b === "tentative");
+  const isHeld = (n) => !!L && L.seated.some((x) => x.held && x.p.n === n);
   const stand = who.filter((p) => p.b === "standby");
   const out = who.filter((p) => p.b === "out");
   const at = g.at;
   const L = g.cancelled ? null : seatsOf(ev, signups, teams);
+  const tent = who.filter((p) => p.b === "tentative" && !isHeld(p.n));
   const inRaid = L ? L.seated.map((x) => x.p) : going;
   const ci = (c) => (c && E.cls[c]) || E.role.none;
   const ri = (r) => (r && E.role[r]) || E.role.none;
@@ -410,6 +481,8 @@ function render(ev, signups, env, teams) {
   lines.push(`📅 <t:${at}:D>   🕗 <t:${at}:t>   ⏳ <t:${at}:R>`, "");
   if (L) {
     const need = [["T", "tank"], ["H", "healer"], ["D", "any damage"]].map(([r, l]) => [L.open.filter((x) => x === r).length, l]).filter((x) => x[0]);
+    const held = L.seated.filter((x) => x.held).length;
+    if (held) lines.push(`⏳ **${held}** ${held === 1 ? "seat" : "seats"} held for tentative core until <t:${L.cut}:f>`, "");
     if (need.length) lines.push("**Still open:** " + need.map(([n, l]) => `${n} ${l}${n > 1 && l !== "any damage" ? "s" : ""}`).join(", "), "");
   }
   // class totals of everyone going (with seats: everyone who has one): "🤎 2 Warriors   💗 3 Paladins"
@@ -424,12 +497,12 @@ function render(ev, signups, env, teams) {
   if (totals.length) lines.push(totals.join("   "));
 
   // one column per role, numbered in sign-up order
-  const core = new Set(L ? L.seated.filter((x) => x.k === 0).map((x) => x.p) : []);
+  const core = new Set(L ? L.seated.filter((x) => x.core).map((x) => x.p) : []);
   // core raiders have the star, so only the others are counted
   const place = new Map(inRaid.filter((p) => !core.has(p)).map((p, i) => [p, i + 1]));
   const roleOf = new Map(L ? L.seated.map((x) => [x.p, x.r]) : going.map((p) => [p, p.r]));
   // the star stands in for the number: behind the name it wrapped to a line of its own
-  const row = (p) => `${core.has(p) ? CORE_MARK : "`" + place.get(p) + "`"} ${ci(p.c)} ${safe(p.n)}`;
+  const row = (p) => `${core.has(p) ? CORE_MARK : "`" + place.get(p) + "`"} ${ci(p.c)} ${safe(p.n)}${p.held ? " *(held)*" : ""}`;
   const fields = [];
   for (const [r, label] of [["T", "Tanks"], ["H", "Healers"], [null], ["M", "Melee"], ["R", "Ranged"], [null]]) {
     if (!r) { fields.push({ name: "\u200b", value: "\u200b", inline: true }); continue; }
@@ -564,7 +637,9 @@ async function sync(body, env) {
     } else if (old.game === game && old.msg) {
       continue;  // a changed class is sent below
     } else {
+      const before = merge(old.gameObj, await getSignups(env, key), old.saved);
       await env.DB.prepare("UPDATE events SET game = ?, saved = ?, at = ? WHERE key = ?").bind(game, saved, e.at, key).run();
+      await markLate(env, await getEvent(env, key), before);
     }
     changed.delete(key);
     try {
@@ -610,7 +685,9 @@ async function seatRules(env, since) {
   const rows = (await env.DB.prepare("SELECT key, game FROM events WHERE at > ?").bind(since).all()).results || [];
   for (const row of rows) {
     const plan = planOf(JSON.parse(row.game || "{}"), teams);
-    if (plan) plans[row.key] = plan;
+    if (!plan) continue;
+    const cut = JSON.parse(row.game).at - HOLD;
+    plans[row.key] = Object.assign(plan, { cut, late: Math.floor(Date.now() / 1000) < cut ? {} : await getLate(env, row.key) });
   }
   return { chars: teams.chars, plans };
 }
@@ -681,6 +758,13 @@ function seatText(ev, signups, teams, char) {
   const L = seatsOf(ev, signups, teams);
   if (!L) return "";
   const n = char.toLowerCase();
+  if (L.seated.some((x) => x.held && x.p.n.toLowerCase() === n)) {
+    return `\nYour seat is held until <t:${L.cut}:f>. Pick your role before then to keep it.`;
+  }
+  const me = teams.chars[n];
+  if (me && me.core && me.team === L.plan.team && merge(ev.gameObj, signups, ev.saved).some((p) => p.b === "tentative" && p.n.toLowerCase() === n)) {
+    return "\nYou don't have a seat while you're tentative.";
+  }
   if (L.seated.some((x) => x.p.n.toLowerCase() === n)) return "\nYou have a seat right now.";
   const at = L.wait.findIndex((x) => x.p.n.toLowerCase() === n);
   return at < 0 ? "" : `\nYou're number ${at + 1} on the waitlist: ${L.wait[at].why}. If a seat opens up for you, the post shows it.`;
@@ -713,7 +797,9 @@ async function interactions(req, env, ctx) {
         await env.DB.prepare("UPDATE users SET char = ?, class = ? WHERE user = ?").bind(hit.n, hit.c, uid).run();
       }
     }
+    const before = merge(g, await getSignups(env, key), ev.saved);
     const text = await apply(env, key, uid, user, act);
+    await markLate(env, ev, before);
     const list = await getSignups(env, key);
     const teams = await getTeams(env, false);
     ctx.waitUntil(followup(i, (text || "Done.").replace("{t}", () => safe(g.title)) + seatText(ev, list, teams, user.char) + "\nNot you? Use **Change character**."));
@@ -733,7 +819,9 @@ async function interactions(req, env, ctx) {
     let text = `Saved: you're **${safe(user.char)}**.`;
     if (!hit) text += " I couldn't find that name in the guild roster, so there's no class icon yet. If the spelling is right, it fills in by itself once the roster has you; if not, use **Change character**.";
     if (act !== "none" && !g.cancelled && g.at >= now - 3600) {
+      const before = merge(g, await getSignups(env, key), ev.saved);
       const done = await apply(env, key, uid, user, act);
+      await markLate(env, ev, before);
       if (done) text += "\n" + done.replace("{t}", () => safe(g.title));
     }
     const list = await getSignups(env, key);

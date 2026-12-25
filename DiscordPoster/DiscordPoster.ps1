@@ -133,7 +133,10 @@ function Write-Teams($sb, $teams) {
     [void]$sb.AppendLine('    plans = {')
     foreach ($p in ($teams.plans.PSObject.Properties | Sort-Object Name)) {
         $v = $p.Value
-        [void]$sb.AppendLine(('        [{0}] = {{ team = {1}, name = {2}, size = {3}, tanks = {4}, healers = {5} }},' -f (Lua-Str $p.Name), (Lua-Str $v.team), (Lua-Str $v.name), (Lua-Num $v.size), (Lua-Num $v.tanks), (Lua-Num $v.healers)))
+        # tentative core raiders who changed their answer after the held seats opened up
+        $late = ''
+        if ($v.late) { foreach ($l in ($v.late.PSObject.Properties | Sort-Object Name)) { $late += (' [{0}] = {1},' -f (Lua-Str $l.Name), (Lua-Num $l.Value)) } }
+        [void]$sb.AppendLine(('        [{0}] = {{ team = {1}, name = {2}, size = {3}, tanks = {4}, healers = {5}, cut = {6}, late = {{{7}}} }},' -f (Lua-Str $p.Name), (Lua-Str $v.team), (Lua-Str $v.name), (Lua-Num $v.size), (Lua-Num $v.tanks), (Lua-Num $v.healers), (Lua-Num $v.cut), $late))
     }
     [void]$sb.AppendLine('    },')
     [void]$sb.AppendLine('    chars = {')

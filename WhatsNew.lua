@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.9.4",
+        improved = {
+            "Raid teams: when a core raider says tentative, their seat is held until 24 hours before the raid. After that it goes to the next in line. The Discord post and Invite + groups both show held seats.",
+        },
+    },
     { version = "1.9.3",
         improved = {
             "Invite + groups: with raid teams set up, everyone with a seat is ticked, core raiders first (they have a star). The rest show their place on the waitlist. Untick someone who isn't coming and the next in line gets the seat.",

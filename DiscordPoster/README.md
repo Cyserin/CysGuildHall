@@ -57,6 +57,8 @@ Settings live in `%APPDATA%\CysGuildHall\discord-config.json`. Run `Start Discor
 This part works together with a raid audit page (a separate GitHub Pages site with a `roster.json`). Add a Text variable `TEAMS_URL` with the address of that file, like `https://yourname.github.io/your-audit-page/roster.json`.
 
 - Posts of raids then give out seats: core raiders of the team first, then the tanks and healers still needed, then damage. Earlier sign-ups go first within each step. Everyone else is on the waitlist.
+- A core raider who says Tentative keeps a held seat until 24 hours before the raid. If they sign up after that, they wait in line. Answers given in the game's calendar count from the moment the PC script sends them.
+- When the 24 hours start, the post updates itself while the PC script runs, or at the next button click. To have it on time without the PC, add a Cron Trigger to the Worker (Settings > Trigger events), for example every 15 minutes.
 - The team comes from the event's title ("team 2" or the team's name), else the first team. "25 man" in the title changes the size.
 - A team without core raiders gets the normal post.
 - Guild Hall's Invite + groups page ticks the people with a seat by the same rules, on the PC that runs the poster. It updates at login or /reload.
