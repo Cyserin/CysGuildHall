@@ -2,6 +2,12 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.9.5
+- **The Raids page shows the seats of your raid teams**, like the Discord post does (optional, with the Discord sign-up bot connected to a raid audit page).
+  - Core raiders have a star, a tentative one's held seat shows in their role, and everyone without a seat is on a Waitlist line with their place.
+  - The top says how many seats are taken. Under your own answer you see if you have a seat, until when it's held, or your place on the waitlist.
+- **Everyone in the guild sees it, not just the PC with the Discord poster.** An officer's Guild Hall passes on the raid teams and the Discord sign-ups, so guildmates on 1.9.5 also see who signed up on Discord. Invite + groups uses them too.
+
 ## 1.9.4
 - **Raid seats: a tentative core raider's seat is held until 24 hours before the raid** (optional, with the Discord sign-up bot connected to a raid audit page). The Discord post shows them in their role with a star and "held", and says until when.
   - If they haven't signed up by then, the seat goes to the next in line. A tentative core raider who signs up after that waits in line and doesn't push anyone out.

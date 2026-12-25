@@ -14,6 +14,8 @@
 --   K  one guild bank tab's stock, or the bank's gold (1.3.0+, hello "*=1"; see Bank.lua)
 --   Y  a character's profession specializations (1.7.0+; older versions ignore it)
 --   O  when a character's craft cooldowns are ready, opt-in (1.9.0+; see Alts.lua)
+--   I  raid teams, seats and Discord sign-ups of the coming raids, from an officer's PC with the
+--      Discord poster (1.9.5+, hello "*S=rev"; see GH.Seats in RaidInvite.lua)
 --   J  one guild bank tab's log, or the gold log (1.3.3+, hello "*L=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
@@ -211,6 +213,7 @@ function C.Hello(force)
     if GH.Prep then GH.Prep.HelloItems(items) end
     -- guild bank stock ("*=1" marks that we understand it)
     if GH.Bank then GH.Bank.HelloItems(items) end
+    if GH.Seats then GH.Seats.HelloItems(items) end
     table.sort(items)
     local msgs, cur = {}, {}
     local len = 0
@@ -373,6 +376,7 @@ local function Answer(sender, theirs)
     if GH.Prep then GH.Prep.Answer(theirs) end
     -- guild bank stock, only to members who understand it
     if GH.Bank then GH.Bank.Answer(theirs) end
+    if GH.Seats then GH.Seats.Answer(theirs) end
     -- my reagent counts for requests I claimed (after the requests themselves)
     if GH.Mats then C_Timer.After(5 + math.random() * 3, GH.Mats.Resend) end
 end
@@ -848,6 +852,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         OnList(text)
     elseif kind == "K" then
         if GH.Bank then GH.Bank.Receive(text) end
+    elseif kind == "I" then
+        if GH.Seats then GH.Seats.Receive(text) end
     elseif kind == "J" then
         if GH.Bank and GH.Bank.ReceiveLog then GH.Bank.ReceiveLog(text) end
     elseif kind == "W" then

@@ -88,17 +88,200 @@ function R.Allowed()
 end
 
 --------------------------------------------------------------------------------
+-- Raid teams and Discord sign-ups come from DiscordSignups.lua, which only the PC with the
+-- Discord poster has. An officer's Guild Hall passes them on, so everyone sees the seats:
+-- "I~rev~officer~i~n~body" (rev = CysGuildHall_DiscordTime, base 36), hello item "*S=rev" (1.9.5+).
+-- Saved as guild.seats = { rev, by, body }.
+--   body = characters^event^event...
+--   characters = name,team,c|m|,role;...   (c core, m main, nothing = bench or no team)
+--   event = key,team,size,tanks,healers,cut;name,class,role,answer,time;...;!name,time (late)
+--------------------------------------------------------------------------------
+local D = {}
+GH.Seats = D
+local MARK = { going = "g", tentative = "t", out = "o", removed = "r" }
+local ANSWER_OF = { g = "going", t = "tentative", o = "out", r = "removed" }
+
+local function Own()
+    local t = _G.CysGuildHall_RaidTeams
+    if type(t) == "table" and type(t.plans) == "table" and type(t.chars) == "table" then
+        return t, tonumber(_G.CysGuildHall_DiscordTime) or 0
+    end
+end
+
+local function Field(v) return (tostring(v or ""):gsub("[~%^;,|%c]", " ")) end
+
+local function Encode(list)
+    local t = Own()
+    local dc = type(_G.CysGuildHall_DiscordSignups) == "table" and _G.CysGuildHall_DiscordSignups or {}
+    local parts, chars = {}, {}
+    for _, e in ipairs(list) do
+        local p = t.plans[e.key]
+        if e.ct == "GUILD_EVENT" and not e.over and p and Field(e.key) == e.key then
+            local ev = { table.concat({ e.key, Field(p.team), p.size or 0, p.tanks or 0, p.healers or 0, GH.To36(p.cut) }, ",") }
+            for _, s in ipairs(dc[e.key] or {}) do
+                if s.n and MARK[s.b] then
+                    ev[#ev + 1] = table.concat({ Field(s.n), Field(s.c), Field(s.r), MARK[s.b], GH.To36(s.o or s.t) }, ",")
+                end
+            end
+            local late = {}
+            for n, at in pairs(p.late or {}) do late[#late + 1] = "!" .. Field(n) .. "," .. GH.To36(at) end
+            table.sort(late)
+            for _, l in ipairs(late) do ev[#ev + 1] = l end
+            parts[#parts + 1] = table.concat(ev, ";")
+        end
+    end
+    if #parts == 0 then return nil end
+    for n, c in pairs(t.chars) do
+        chars[#chars + 1] = table.concat({ Field(n), Field(c.team), c.core and "c" or c.main and "m" or "", Field(c.r) }, ",")
+    end
+    table.sort(chars)
+    return table.concat(chars, ";") .. "^" .. table.concat(parts, "^")
+end
+
+local function Text(v) return v ~= "" and v or nil end
+local function Decode(body)
+    local out = { plans = {}, chars = {}, dc = {} }
+    local first = true
+    for part in (body .. "^"):gmatch("([^%^]*)%^") do
+        if first then
+            first = false
+            for n, team, mark, r in part:gmatch("([^,;]+),([^,;]*),([cm]?),([^,;]*)") do
+                out.chars[n] = { team = Text(team), core = mark == "c", main = mark ~= "", r = Text(r) }
+            end
+        else
+            local key, team, size, tanks, healers, cut, rest = part:match("^([^,;]+),([^,;]*),(%d+),(%d+),(%d+),(%w+)(.*)$")
+            if key and tonumber(size) <= 40 then
+                local late, dc = {}, {}
+                for item in rest:gmatch("[^;]+") do
+                    local ln, lt = item:match("^!([^,]+),(%w+)$")
+                    local n, c, r, b, o = item:match("^([^,!]+),([^,]*),([^,]*),([gtor]),(%w+)$")
+                    if ln then
+                        late[ln] = GH.From36(lt)
+                    elseif n then
+                        dc[#dc + 1] = { n = n, c = Text(c), r = Text(r), b = ANSWER_OF[b], o = GH.From36(o) or 0 }
+                    end
+                end
+                out.plans[key] = { team = Text(team), size = tonumber(size), tanks = tonumber(tanks), healers = tonumber(healers),
+                    cut = GH.From36(cut) or 0, late = late }
+                out.dc[key] = dc
+            end
+        end
+    end
+    return out
+end
+D.Encode, D.Decode = Encode, Decode
+
+local cache = {}
+local function Stored() local g = GH.Guild(); return g and type(g.seats) == "table" and g.seats.body and g.seats or nil end
+-- the guild's copy when it is newer than this PC's own file
+local function Shared()
+    local s = Stored()
+    local own, t = Own()
+    if not s or (own and t >= (s.rev or 0)) then return nil end
+    if cache.body ~= s.body then cache = { body = s.body, data = Decode(s.body) } end
+    return cache.data
+end
+
+-- raid teams for the seats: { plans, chars }
+function D.Teams() return Shared() or (Own()) end
+-- Discord sign-ups of an event
+function D.Discord(key)
+    if not key then return nil end
+    local s = Shared()
+    if s and s.dc[key] then return s.dc[key] end
+    local all = _G.CysGuildHall_DiscordSignups
+    return type(all) == "table" and type(all[key]) == "table" and all[key] or nil
+end
+
+local pend   -- { rev, started }: our copy waiting to go out
+function D.Send(delay)
+    local s = Stored()
+    if not s or (pend and pend.rev >= s.rev) then return end
+    local p = { rev = s.rev }
+    pend = p
+    C_Timer.After(delay or 0, function()
+        local cur = Stored()
+        if pend ~= p then return end
+        if not cur or cur.rev ~= p.rev then pend = nil; return end
+        -- pieces of up to 200 bytes, never cut inside a letter
+        local pieces, at = {}, 1
+        while at <= #cur.body do
+            local to = math.min(at + 199, #cur.body)
+            while to > at and to < #cur.body and (cur.body:byte(to + 1) or 0) >= 128 and cur.body:byte(to + 1) < 192 do to = to - 1 end
+            pieces[#pieces + 1] = cur.body:sub(at, to)
+            at = to + 1
+        end
+        if #pieces > 30 then pend = nil; return end
+        local head = "I~" .. GH.To36(p.rev) .. "~" .. cur.by .. "~"
+        for i, piece in ipairs(pieces) do
+            GH.Comm.Push(head .. i .. "~" .. #pieces .. "~" .. piece, function() return pend == p end,
+                i == #pieces and function() pend = nil end or nil, i == 1 and function() p.started = true end or nil)
+        end
+    end)
+end
+
+local incoming = {}
+function D.Receive(text)
+    local rev, by, i, n, piece = text:match("^I~(%w+)~([^~]+)~(%d+)~(%d+)~(.*)$")
+    rev, i, n = GH.From36(rev), tonumber(i), tonumber(n)
+    if not rev or n < 1 or n > 30 or i < 1 or i > n or rev > GetServerTime() + 3600 then return end
+    by = GH.Canon(by)
+    if not (GH.Prep and GH.Prep.IsOfficer(by)) then return end
+    if pend and not pend.started and pend.rev <= rev then pend = nil end   -- somebody else is sending it
+    local g = GH.Guild()
+    local s = Stored()
+    if not g or (s and s.rev >= rev) then return end
+    local a = incoming
+    if a.rev ~= rev or a.by ~= by or a.n ~= n then
+        a = { rev = rev, by = by, n = n, got = 0, parts = {} }
+        incoming = a
+    end
+    if not a.parts[i] then a.parts[i] = piece; a.got = a.got + 1 end
+    if a.got < n then return end
+    incoming = {}
+    local body = table.concat(a.parts)
+    local new = not s or s.body ~= body
+    g.seats = { rev = rev, by = by, body = body }
+    if new then GH.Fire("SEATS") end
+end
+
+function D.HelloItems(items)
+    local s = Stored()
+    items[#items + 1] = "*S=" .. GH.To36(s and s.rev or 0)
+end
+function D.Answer(theirs)
+    local s = Stored()
+    if s and theirs["*S"] and theirs["*S"] < s.rev then
+        D.Send(s.by == GH.Me() and (2 + math.random() * 3) or (6 + math.random() * 12))
+    end
+end
+
+-- after every look at the calendar: something new in our file goes to the guild
+GH.Listen("CALSCAN", function(list)
+    local own, t = Own()
+    local g = GH.Guild()
+    if not own or t == 0 or not g or not (GH.Prep and GH.Prep.IAmOfficer()) then return end
+    local s = Stored()
+    if s and s.rev >= t then return end
+    local body = Encode(list)
+    if not body or (s and s.body == body) then return end
+    g.seats = { rev = t, by = GH.Me(), body = body }
+    D.Send(3)
+end)
+
+--------------------------------------------------------------------------------
 -- The people of the picked event
 --------------------------------------------------------------------------------
 local WHO = { { "going", "Everyone going" }, { "tent", "Going + tentative" }, { "all", "Going, tentative, standby" } }
 local WHO_SEATS = { { "going", "Everyone with a seat" }, { "tent", "Fill with tentative" }, { "all", "Fill with standby too" },
     { "every", "Everyone going" } }
 
--- Seats of this raid, from the raid audit page over the Discord bot and the PC poster
--- (CysGuildHall_RaidTeams in DiscordSignups.lua): plan, characters; nil without core raiders
-local function SeatPlan()
-    local t = _G.CysGuildHall_RaidTeams
-    local plan = type(t) == "table" and type(t.plans) == "table" and type(t.chars) == "table" and state.key and t.plans[state.key]
+-- Seats of a raid (the picked one without key), from the raid audit page over the Discord bot
+-- and the PC poster: plan, characters; nil without core raiders
+local function SeatPlan(key)
+    key = key or state.key
+    local t = D.Teams()
+    local plan = t and key and t.plans[key]
     if not plan or (plan.size or 0) < 1 then return nil end
     for _, c in pairs(t.chars) do if c.core and c.team == plan.team then return plan, t.chars end end
 end
@@ -173,10 +356,11 @@ end
 -- each step raiders of the team, its bench, reserves, other teams, earlier sign-ups first. Late core
 -- never takes the seat of someone who signed up before, but keeps one that was still free then.
 -- Tentative and standby (when picked) only fill what is left after everyone going.
--- Sets p.core, p.seat, p.held, p.wait (place on the waitlist), p.why; returns taken, open = { T, H, D }, plan.
-local function Seats(people)
-    local plan, chars = SeatPlan()
-    local mode = WhoMode()
+-- Sets p.core, p.seat, p.held, p.sr (role of the seat), p.wait (place on the waitlist), p.why; returns
+-- taken, open = { T, H, D }, plan. With key: that event, without the ticks and Who to tick of this page.
+local function Seats(people, key)
+    local plan, chars = SeatPlan(key)
+    local mode = key and "going" or WhoMode()
     if not plan then return nil end
     for _, p in ipairs(people) do
         local c = chars[(p.low:gsub("%-", " "))]
@@ -188,7 +372,8 @@ local function Seats(people)
     local hold = GetServerTime() < (plan.cut or 0)
     local all = {}
     for _, p in ipairs(people) do
-        local own, c = Hand(p), p.team
+        local own, c = nil, p.team
+        if not key then own = Hand(p) end
         local b = p.b
         if p.core and b == 2 and p.clash == 101 then b = 1 end   -- confirmed on Discord
         local held = p.core and b == 2 and hold and own == nil and p.clash ~= 103
@@ -208,7 +393,7 @@ local function Seats(people)
         end
     end
     local got, seated, open, left, has = Fill(plan, all)
-    for x in pairs(got) do x.p.seat, x.p.held = true, x.held or nil end
+    for x in pairs(got) do x.p.seat, x.p.held, x.p.sr = true, x.held or nil, x.r end
     local free, n = plan.size - seated, 0
     for _, x in ipairs(left) do
         if not x.held then   -- no seat left to hold: simply tentative
@@ -257,6 +442,36 @@ local function Where(p, g)
     return "ready", p.online == nil and "Not in the guild" or "Online", "d6c49e"
 end
 
+-- place in line like in the Discord post: the game's list first, then Discord by time
+local function Places(list, plan)
+    local line, place = {}, {}
+    for i, p in ipairs(list) do
+        line[i] = { p = p, i = i, at = LateAt(plan, Norm(p.full or p.name)) or p.dc and (tonumber(p.at) or 0) or -1 }
+    end
+    table.sort(line, function(a, b) if a.at ~= b.at then return a.at < b.at end return a.i < b.i end)
+    for i, x in ipairs(line) do place[x.p] = i end
+    return place
+end
+
+-- For the Raids page: who has a seat of this event, by the same rules as the Discord post.
+-- by[person of list] = { core, seat, held, sr, wait, why }, { taken, size, open, wait }; nil without raid teams
+function R.SeatsOf(key, list)
+    local plan = key and list and SeatPlan(key)
+    if not plan then return nil end
+    local place, people, by, low = Places(list, plan), {}, {}, {}
+    for _, p in ipairs(list) do
+        local l = Norm(p.full or p.name)
+        if p.b <= 3 and not low[l] then
+            low[l] = { low = l, si = place[p], role = p.role, b = p.b, clash = p.clash }
+            people[#people + 1] = low[l]
+        end
+        by[p] = low[l]
+    end
+    local taken, open, _, wait = Seats(people, key)
+    if not taken then return nil end
+    return by, { taken = taken, size = plan.size, open = open, wait = wait }
+end
+
 local function People()
     local list, age = GH.CalPanel.People(state.key)
     local g = Group()
@@ -265,14 +480,7 @@ local function People()
     for _, m in ipairs(g.list) do hereMain[MainKey(m.full)] = m.full end
     for full, e in pairs(GH.roster) do if e.online then onMain[MainKey(full)] = full end end
     local out, byLow = {}, {}
-    -- place in line like in the Discord post: the game's list first, then Discord by time
-    local line, place = {}, {}
-    local seatPlan = SeatPlan()
-    for i, p in ipairs(list) do
-        line[i] = { p = p, i = i, at = LateAt(seatPlan, Norm(p.full or p.name)) or p.dc and (tonumber(p.at) or 0) or -1 }
-    end
-    table.sort(line, function(a, b) if a.at ~= b.at then return a.at < b.at end return a.i < b.i end)
-    for i, x in ipairs(line) do place[x.p] = i end
+    local place = Places(list, SeatPlan())
     for _, p in ipairs(list) do
         if p.b <= 3 then
             local low = Norm(p.full or p.name)
@@ -834,7 +1042,7 @@ function Paint()
         or not list and (CalendarFrame and CalendarFrame:IsShown() and "Close the game's calendar to read the sign-ups." or "Reading the sign-ups...")
         or n == 0 and "Nobody has signed up yet." or "")
     -- Discord sign-ups come in at login / reload only
-    local disc = type(_G.CysGuildHall_DiscordSignups) == "table" and ev and _G.CysGuildHall_DiscordSignups[ev.key]
+    local disc = ev and D.Discord(ev.key)
     panel.disc:SetShown(disc and true or false)
     if disc then
         local t = tonumber(_G.CysGuildHall_DiscordTime)

@@ -61,7 +61,7 @@ This part works together with a raid audit page (a separate GitHub Pages site wi
 - When the 24 hours start, the post updates itself while the PC script runs, or at the next button click. To have it on time without the PC, add a Cron Trigger to the Worker (Settings > Trigger events), for example every 15 minutes.
 - The team comes from the event's title ("team 2" or the team's name), else the first team. "25 man" in the title changes the size.
 - A team without core raiders gets the normal post.
-- Guild Hall's Invite + groups page ticks the people with a seat by the same rules, on the PC that runs the poster. It updates at login or /reload.
+- Guild Hall's Raids and Invite + groups pages show the seats by the same rules. An officer who runs the poster passes them on to the guild in the background after a login or /reload.
 - The audit page's raid planner reads the sign-ups from the bot's address plus `/raids`. That list is public and holds character names, never Discord accounts.
 
 ## Your own class and role icons

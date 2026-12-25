@@ -193,11 +193,11 @@ local function SaveYou(key, full, st)
     end
 end
 
--- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster)
+-- sign-ups made with the Discord buttons (DiscordSignups.lua, written by the Discord poster, or
+-- the guild's copy of it: GH.Seats in RaidInvite.lua)
 local DSTATUS = { going = 101, tentative = 102, out = 103 }
 local function DiscordFor(key)
-    local all = _G.CysGuildHall_DiscordSignups
-    return type(all) == "table" and key and type(all[key]) == "table" and all[key] or nil
+    return GH.Seats and GH.Seats.Discord(key) or nil
 end
 
 -- your answer to an event (nil = none yet) and the character it came from
@@ -932,6 +932,28 @@ local function FirstNames(list)
     return out
 end
 
+local STAR = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"
+
+-- your own seat, for the line under your answer
+local function SeatText(e, list, by)
+    local _, who = You(e)
+    who = who and who:lower()
+    for _, p in ipairs(who and by and list or {}) do
+        local q = by[p]
+        if q and q.low == who then
+            if q.held then
+                -- held until a day before the raid
+                local _, _, _, wday = DayAfter(e.t, -1)
+                return ("|cffffd100Seat held until %s %s|r"):format(WD[wday] or "", H12(e.t.hour, e.t.minute))
+            end
+            if q.seat then return "|cff4fd66bYou have a seat|r" end
+            if q.wait then return ("|cffffd100Number %d on the waitlist|r"):format(q.wait) end
+            if q.core and p.b == 2 then return "|cffffd100Your seat isn't held anymore|r" end
+        end
+    end
+    return ""
+end
+
 -- who is coming, from y down: totals, classes, a column per role, then one line per other group
 local function PaintWho(y, bottom)
     local d = panel.detail
@@ -954,11 +976,15 @@ local function PaintWho(y, bottom)
     local classes, order, classWho = {}, {}, {}
     local roles = { T = {}, H = {}, M = {}, R = {}, F = {}, none = {} }
     local rest = { {}, {}, {}, {}, {} }
+    local wait, by, info = {}, state.seatBy, state.seatInfo   -- with raid teams: seats like on the Discord post
     for _, p in ipairs(list) do
         n[p.b] = n[p.b] + 1
-        if p.b == 1 then
-            if p.dc then discord = discord + 1 end
-            table.insert(roles[NormRole(p.role) or "none"], p)
+        local q = by and by[p]
+        if p.b == 1 and p.dc then discord = discord + 1 end
+        if q and q.wait then
+            table.insert(wait, p)
+        elseif p.b == 1 or (q and q.seat) then
+            table.insert(roles[NormRole(q and q.sr or p.role) or "none"], p)
             if p.class then
                 if not classes[p.class] then classes[p.class] = 0; order[#order + 1] = p.class; classWho[p.class] = {} end
                 classes[p.class] = classes[p.class] + 1
@@ -972,7 +998,9 @@ local function PaintWho(y, bottom)
         if classes[a] ~= classes[b] then return classes[a] > classes[b] end
         return a < b
     end)
-    local total = n[1] .. " going" .. (discord > 0 and (" (%d from Discord)"):format(discord) or "")
+    table.sort(wait, function(a, b) return by[a].wait < by[b].wait end)
+    local total = info and ("%d of %d seats, %d going"):format(info.taken, info.size, n[1])
+        or n[1] .. " going" .. (discord > 0 and (" (%d from Discord)"):format(discord) or "")
     d.whoHead:SetText("Who is coming  |cffd6c49e" .. total .. "|r")
     y = y - 18
 
@@ -994,7 +1022,7 @@ local function PaintWho(y, bottom)
     end
 
     -- the other groups sit at the bottom, one line each, only when there is someone in them
-    local groups = { { "Flex", roles.F, "F" }, { "No role picked", roles.none }, { "Tentative", rest[2] }, { "Standby", rest[3] },
+    local groups = { { "Flex", roles.F, "F" }, { "No role picked", roles.none }, { "Waitlist", wait }, { "Tentative", rest[2] }, { "Standby", rest[3] },
         { "Not coming", rest[4] }, { "No answer", rest[5] } }
     local used = {}
     for _, g in ipairs(groups) do if #g[2] > 0 then used[#used + 1] = g end end
@@ -1009,7 +1037,7 @@ local function PaintWho(y, bottom)
         local names = {}
         for k, p in ipairs(g[2]) do
             local r, gr, b = NameColor(p)
-            names[k] = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(gr * 255 + 0.5), math.floor(b * 255 + 0.5), short[p])
+            names[k] = (g[2] == wait and by[p].wait .. ". " or "") .. ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(gr * 255 + 0.5), math.floor(b * 255 + 0.5), short[p])
         end
         l.text:SetText(("%s |cffd6c49e%d|r   %s"):format(g[1], #g[2], table.concat(names, ", ")))
         l:Show()
@@ -1043,6 +1071,11 @@ local function PaintWho(y, bottom)
                     SetClassIcon(r.cls, p.class)
                     r.name:SetText((p.clash and "|cfff0a04b!|r " or "") .. short[p])
                     r.name:SetTextColor(NameColor(p))
+                    local q = by and by[p]
+                    r.seat = q
+                    r.star:SetShown(q and q.core or false)
+                    r.tag:SetText(q and q.held and "held" or "")
+                    r.name:SetPoint("RIGHT", q and q.held and -24 or 0, 0)
                 end
                 r:SetShown(p ~= nil)
             end
@@ -1063,6 +1096,10 @@ local function PaintDetail(e)
     local announce = e.ct == "GUILD_ANNOUNCEMENT"
     d.title:SetText(e.title)
     d.you:SetText(announce and "" or YouText(e))
+    local list = not announce and state.invites or nil
+    state.seatBy, state.seatInfo = nil, nil
+    if list and GH.RaidInvite then state.seatBy, state.seatInfo = GH.RaidInvite.SeatsOf(e.key, list) end
+    d.seat:SetText(SeatText(e, list, state.seatBy))
     d.when:SetText((announce and "Announcement" or (TYPES[e.type] or "Event")) .. "  -  " .. WhenText(e.t)
         .. "  |cffb3a78c(" .. (e.past and "started" or "realm time") .. ")|r")
     local info = state.info
@@ -1426,6 +1463,13 @@ function UI.ReadRoles(e)
     bg.q = { e }
     BgNext()
 end
+
+-- the guild's raid teams or Discord sign-ups changed
+GH.Listen("SEATS", function()
+    if not panel or not panel:IsVisible() then return end
+    ReadOpen()
+    Paint()
+end)
 
 -- For Invite + groups (RaidInvite.lua) and the guild chat line (GuildChat.lua)
 UI.SetClassIcon, UI.NameColor, UI.Who, UI.H12, UI.IsMine = SetClassIcon, NameColor, Who, H12, IsMine
@@ -1809,6 +1853,8 @@ function UI.Build(frame)
     d.when:SetPoint("TOPLEFT", 12, -34)
     d.by = S.Text(body, 11, SOFT)
     d.by:SetPoint("TOPLEFT", 12, -50)
+    d.seat = S.Text(body, 11, T.text, "RIGHT")
+    d.seat:SetPoint("TOPRIGHT", -12, -50)
     d.desc = S.Text(body, 11, T.text)
     d.desc:SetPoint("TOPLEFT", 12, -70)
     d.desc:SetPoint("RIGHT", body, "RIGHT", -12, 0)
@@ -1931,6 +1977,14 @@ function UI.Build(frame)
             r.cls = r:CreateTexture(nil, "ARTWORK")
             r.cls:SetSize(14, 14)
             r.cls:SetPoint("LEFT")
+            -- core raider: a small star on the corner of the class icon, so names keep their room
+            r.star = r:CreateTexture(nil, "OVERLAY")
+            r.star:SetTexture(STAR)
+            r.star:SetSize(9, 9)
+            r.star:SetPoint("BOTTOMRIGHT", r.cls, "BOTTOMRIGHT", 3, -2)
+            r.star:Hide()
+            r.tag = S.Text(r, 9, { 1, 0.82, 0, 1 }, "RIGHT")
+            r.tag:SetPoint("RIGHT", -1, 0)
             r.name = S.Text(r, 11, T.text)
             r.name:SetPoint("LEFT", 18, 0)
             r.name:SetPoint("RIGHT")
@@ -1944,6 +1998,8 @@ function UI.Build(frame)
                 if p.lvl and p.lvl > 0 then GameTooltip:AddLine("Level " .. p.lvl, 1, 1, 1) end
                 GameTooltip:AddLine(p.dc and "Signed up on Discord" or StatusText(p.st), 0.84, 0.77, 0.62)
                 if p.clash then GameTooltip:AddLine("Different answer on Discord: " .. UI.ClashText(p), 0.94, 0.63, 0.29, true) end
+                if s.seat and s.seat.core then GameTooltip:AddLine("Core raider: seated first", 1, 0.82, 0) end
+                if s.seat and s.seat.held then GameTooltip:AddLine("Tentative: the seat is held until 24 hours before the raid.", 1, 0.82, 0, true) end
                 GameTooltip:Show()
             end)
             r:SetScript("OnLeave", HideTip)
@@ -1956,7 +2012,7 @@ function UI.Build(frame)
     d.whoMore:SetPoint("BOTTOMRIGHT", -6, 4)
     -- Flex, no role, tentative...: one line each under the columns
     d.lines = {}
-    for i = 1, 6 do
+    for i = 1, 7 do
         local l = CreateFrame("Frame", nil, body)
         l:SetHeight(18)
         l.icon = l:CreateTexture(nil, "ARTWORK")
