@@ -2,6 +2,9 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.10.3
+- Fixed a Lua error from the guild history when a system message came in during a dungeon or raid fight.
+
 ## 1.10.2
 - **Craft requests are marked done by themselves when you trade.** Hand over the crafted item for a request you claimed, and it's done as soon as the trade goes through. Mailing it with Mail it already did this.
   - Only part of the order? Guild Hall keeps count and the request stays open until the rest is traded.

@@ -11,6 +11,11 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.10.3",
+        fixed = {
+            "No more Lua error from the guild history when a system message comes in during a dungeon or raid fight.",
+        },
+    },
     { version = "1.10.2",
         added = {
             "Craft requests you claimed are marked done by themselves when you trade the item, or put the enchant on their item in the trade window. If you hand over only part of it, the request stays open until the rest is traded.",

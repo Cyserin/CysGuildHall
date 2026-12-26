@@ -512,11 +512,8 @@ GH.Listen("ROSTER", function()
         end)
     else H.Scan() end
 end)
-GH.On("CHAT_MSG_SYSTEM", function(...)
-    -- (the event's name may or may not come first)
-    local a, b = ...
-    OnSystem(a == "CHAT_MSG_SYSTEM" and b or a)
-end)
+-- in a fight in a dungeon or raid this text is secret: never compare it before OnSystem has checked it
+GH.On("CHAT_MSG_SYSTEM", function(text) OnSystem(text) end)
 GH.On("GUILD_EVENT_LOG_UPDATE", function() if H.Allowed() then Enrich() end end)
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
