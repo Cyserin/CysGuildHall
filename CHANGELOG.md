@@ -2,6 +2,14 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.10.2
+- **Craft requests are marked done by themselves when you trade.** Hand over the crafted item for a request you claimed, and it's done as soon as the trade goes through. Mailing it with Mail it already did this.
+  - Only part of the order? Guild Hall keeps count and the request stays open until the rest is traded.
+  - It also works for an enchant you put on their item in the trade window, and when one of you trades on an alt.
+  - The Done button is still there for everything else.
+- **Finished items go into the trade window by themselves.** Open a trade with someone whose request you claimed: what they asked for goes in from your bags, and so does what you craft while the window is open. Never more than they asked for, and you still press Trade yourself.
+  - Take an item out again and it stays out. Off switch in Options: Put finished requests in the trade window.
+
 ## 1.10.1
 - **Pop-up when a guildmate adds their birthday**, with the date. Click it for the Birthdays page. Ones added while you were offline come together in one pop-up. The Guild news pop-ups switch in Options turns it off.
 

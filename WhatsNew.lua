@@ -11,6 +11,12 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.10.2",
+        added = {
+            "Craft requests you claimed are marked done by themselves when you trade the item, or put the enchant on their item in the trade window. If you hand over only part of it, the request stays open until the rest is traded.",
+            "Trading with someone whose request you claimed: the finished items go into the trade window by themselves, also the ones you craft while it is open. You still press Trade. Off switch in Options.",
+        },
+    },
     { version = "1.10.1",
         added = {
             "A pop-up when a guildmate adds their birthday (part of the Guild news pop-ups in Options). Click it for the Birthdays page.",

@@ -155,7 +155,7 @@ function R.Set(id, state, crafter)
     local old = r.cr
     r.st = state
     if crafter == false then r.cr = nil elseif crafter then r.cr = crafter end
-    if r.cr ~= old then r.ms, r.mp = nil, nil end
+    if r.cr ~= old then r.ms, r.mp, r.tr = nil, nil, nil end
     r.rev = math.max(GetServerTime(), (r.rev or 0) + 1)
     Changed(r)
     if GH.db.settings.reqTell and GH.GuildChat then
@@ -350,8 +350,8 @@ function R.Receive(r)
     local have = l[r.id]
     if have and (have.rev or 0) >= r.rev then return end
     if have and have.st ~= r.st then told[r.id] = nil end
-    -- local-only fields: the crafter's reagent counts + pop-up shown, kept while the crafter is the same
-    if have and have.cr and have.cr == r.cr then r.ms, r.mp = have.ms, have.mp end
+    -- local-only fields: the crafter's reagent counts + pop-up shown + how many were traded, kept while the crafter is the same
+    if have and have.cr and have.cr == r.cr then r.ms, r.mp, r.tr = have.ms, have.mp, have.tr end
     -- delivery travels in its own message (older versions ignore it)
     r.dl = r.dl or (have and have.dl) or dlWaiting[r.id]
     dlWaiting[r.id] = nil
@@ -363,6 +363,233 @@ function R.Receive(r)
     GH.Fire("REQUESTS", r.id)
     Notify(r)
 end
+
+--------------------------------------------------------------------------------
+-- Traded: a request you claimed is marked done by itself once the item changed hands
+--   * crafter: what you hand over is counted per request (oldest first), so 3 of 5 now and 2 later also works
+--   * an enchant on their item counts when the trade goes through, if it is the one you cast for the request
+--   * requester: does the same a few seconds later, in case the crafter's Guild Hall is older or didn't see it
+-- Mail does this in Mail.lua.
+--------------------------------------------------------------------------------
+local trade   -- { who, give = { [item] = n }, get = { [item] = n }, spell, gave, got } while a trade is open or just closed
+local ENCHANT = 7   -- the "will not be traded" slot
+
+local function Hidden(v) return issecretvalue ~= nil and issecretvalue(v) end
+local function Partner()
+    local first, last = UnitName("NPC")
+    if Hidden(first) or Hidden(last) or not first or first == "" then return nil end
+    local guid = UnitGUID and UnitGUID("NPC")
+    local e = guid and not Hidden(guid) and GH.rosterGuid[guid]
+    -- no last name given: by first name alone, never with ours
+    return e and e.full or GH.Canon(last and last ~= "" and GH.Full(first, last) or first)
+end
+
+-- the same player, on whichever character
+local function Same(a, b)
+    if not a or not b then return false end
+    if a == b then return true end
+    local function Main(n) return GH.MainOfAny(n) or GH.RosterName(n) end
+    return Main(a) == Main(b)
+end
+
+-- is this one of my characters?
+local function MineSet()
+    local set = GH.MyCharSet()
+    return function(full) return full == GH.Me() or set[GH.RosterName(full)] end
+end
+
+-- Both sides of the window as they are now. Only read while somebody has accepted: the game takes the accept back
+-- when anything changes, and empties the window before it says the trade went through.
+local function Snapshot()
+    local give, get = {}, {}
+    for i = 1, ENCHANT - 1 do
+        local name, _, n, _, _, _, _, id = GetTradePlayerItemInfo(i)
+        if name and id and id > 0 then give[id] = (give[id] or 0) + math.max(1, n or 1) end
+        name, _, n, _, _, _, id = GetTradeTargetItemInfo(i)
+        if name and id and id > 0 then get[id] = (get[id] or 0) + math.max(1, n or 1) end
+    end
+    trade.give, trade.get = give, get
+    local name, _, _, _, _, put = GetTradeTargetItemInfo(ENCHANT)
+    trade.gave = name and put and put ~= "" and trade.spell or nil
+    name, _, _, _, put = GetTradePlayerItemInfo(ENCHANT)
+    trade.got = name and put and put ~= "" and true or nil
+    trade.who = trade.who or Partner()
+end
+
+-- Count what changed hands on one request. True once all of it has.
+local function Count(r, items, enchant)
+    local c = GH.db.recipes[r.rc]
+    local need, n = r.n or 1, 0
+    if enchant then
+        n = 1
+    elseif c and c.o and (items[c.o] or 0) > 0 then
+        need = need * math.max(1, c.q or 1)
+        n = math.min(items[c.o], need - (r.tr or 0))
+        items[c.o] = items[c.o] - n
+    end
+    if n <= 0 then return false end
+    r.tr = (r.tr or 0) + n
+    if r.tr >= need then return true end
+    if GH.db.settings.notify then
+        GH.Print(("%d of %d %s traded, the request stays open for the rest."):format(r.tr, need,
+            GH.Index and GH.Index.RecipeName(r.rc) or ("recipe " .. r.rc)))
+    end
+    GH.Fire("REQUESTS", r.id)
+    return false
+end
+
+local function Traded(t)
+    if not (GH.db and t.who and t.give) then return end
+    local Mine, list = MineSet(), {}
+    for _, r in ipairs(R.All()) do
+        if r.cr and (r.st == "claimed" or r.st == "ready") then list[#list + 1] = r end
+    end
+    table.sort(list, function(a, b) if a.at ~= b.at then return (a.at or 0) < (b.at or 0) end return a.id < b.id end)
+    local gave = t.gave
+    local asked   -- requests of mine this crafter made that are no item: an enchant can only be counted when it is the one
+    for _, r in ipairs(list) do
+        local c = GH.db.recipes[r.rc]
+        if t.got and c and not c.o and Mine(r.by) and Same(r.cr, t.who) then asked = asked == nil and r or false end
+    end
+    for _, r in ipairs(list) do
+        local name = GH.Index and GH.Index.RecipeName(r.rc) or ("recipe " .. r.rc)
+        if Mine(r.cr) and not Mine(r.by) and Same(r.by, t.who) then
+            local enchant = gave ~= nil and gave == r.rc
+            if enchant then gave = nil end
+            if Count(r, t.give, enchant) then
+                R.Set(r.id, "done")
+                GH.Print(("traded to %s - request for %s marked done."):format(GH.Short(t.who), name))
+            end
+        elseif Mine(r.by) and not Mine(r.cr) and Same(r.cr, t.who) and Count(r, t.get, asked == r) then
+            local id = r.id
+            C_Timer.After(8, function()
+                local now = R.Get(id)
+                if now and (now.st == "claimed" or now.st == "ready") then
+                    R.Set(id, "done")
+                    GH.Print(("got it from %s - request for %s marked done."):format(GH.Short(t.who), name))
+                end
+            end)
+        end
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Fill the trade: open a trade with somebody whose request you claimed and the finished items go in by themselves,
+-- also the ones you craft while the window is open. You still press Trade. (Options: settings.tradeFill)
+-- Never more than asked for, never something bound, and an item you take out again stays out.
+--------------------------------------------------------------------------------
+local fillQueued
+local FillSoon
+
+-- what this player is still owed: { { item, n }, ... }, oldest request first
+local function Owed(who)
+    local Mine, sum, out = MineSet(), {}, {}
+    local list = R.All()
+    table.sort(list, function(a, b) if a.at ~= b.at then return (a.at or 0) < (b.at or 0) end return a.id < b.id end)
+    for _, r in ipairs(list) do
+        local c = GH.db.recipes[r.rc]
+        if (r.st == "claimed" or r.st == "ready") and r.cr and c and c.o and Mine(r.cr) and not Mine(r.by) and Same(r.by, who) then
+            if not sum[c.o] then sum[c.o] = { c.o, 0 }; out[#out + 1] = sum[c.o] end
+            sum[c.o][2] = sum[c.o][2] + math.max(0, (r.n or 1) * math.max(1, c.q or 1) - (r.tr or 0))
+        end
+    end
+    return out
+end
+
+local function FromBags(item)
+    local last = NUM_BAG_SLOTS or 4
+    if Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag then last = math.max(last, Enum.BagIndex.ReagentBag) end
+    for bag = 0, last do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID == item and not info.isLocked and not info.isBound then return bag, slot, info.stackCount or 1 end
+        end
+    end
+end
+
+-- One stack at a time; the next one follows a moment later.
+local function Fill()
+    local t = trade
+    if not t or t.closed or t.stop or t.accepted or not GH.db.settings.tradeFill or InCombatLockdown() then return end
+    t.who = t.who or Partner()
+    if not t.who then return end
+    if GetCursorInfo() then FillSoon(1); return end   -- you are holding something: wait
+    local inside, free = {}, nil
+    for i = 1, ENCHANT - 1 do
+        local name, _, n, _, _, _, _, id = GetTradePlayerItemInfo(i)
+        if name then
+            if id then inside[id] = (inside[id] or 0) + math.max(1, n or 1) end
+        elseif not free and not t.used[i] then
+            free = i
+        end
+    end
+    if not free then return end
+    for _, o in ipairs(Owed(t.who)) do
+        local item = o[1]
+        local want = o[2] - math.max(inside[item] or 0, t.put[item] or 0)
+        local bag, slot, count
+        if want > 0 then bag, slot, count = FromBags(item) end
+        if bag then
+            if count > want then
+                C_Container.SplitContainerItem(bag, slot, want)
+                count = want
+            else
+                C_Container.PickupContainerItem(bag, slot)
+            end
+            t.used[free] = true
+            t.put[item] = (t.put[item] or 0) + count
+            ClickTradeButton(free)
+            C_Timer.After(1.5, function()
+                if trade ~= t or t.closed then return end
+                t.used[free] = nil
+                if not t.works and not GetTradePlayerItemInfo(free) then   -- it never arrived: hands off from here
+                    t.stop = true
+                    if GetCursorInfo() == "item" then ClearCursor() end
+                    GH.Print("couldn't put the items in the trade window: add them yourself.")
+                end
+            end)
+            FillSoon(0.3)
+            return
+        end
+    end
+end
+function FillSoon(delay)
+    if fillQueued then return end
+    fillQueued = true
+    C_Timer.After(delay, function() fillQueued = nil; Fill() end)
+end
+
+GH.On("TRADE_PLAYER_ITEM_CHANGED", function(slot)
+    if trade and trade.used[slot] and GetTradePlayerItemInfo(slot) then trade.works = true end
+end)
+GH.On("BAG_UPDATE_DELAYED", function() if trade and not trade.closed then FillSoon(0.2) end end)
+
+GH.On("TRADE_SHOW", function()
+    -- used = slots filled a moment ago, put = how many of each item went in by themselves
+    trade = { who = Partner(), used = {}, put = {} }
+    FillSoon(0.4)
+end)
+GH.On("TRADE_ACCEPT_UPDATE", function(mine, theirs)
+    if trade then trade.accepted = mine == 1 end
+    if trade and (mine == 1 or theirs == 1) then Snapshot() end
+end)
+GH.On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spell)
+    if not trade or unit ~= "player" or Hidden(spell) then return end
+    -- only casts that are a request's recipe: anything else cast during the trade changes nothing
+    for _, r in pairs(List() or {}) do if r.rc == spell and R.IsActive(r) then trade.spell = spell return end end
+end)
+GH.On("TRADE_CLOSED", function()
+    local t = trade
+    if t then t.closed = true end
+    -- "Trade complete" can come right after the window closes
+    C_Timer.After(2, function() if trade == t then trade = nil end end)
+end)
+GH.On("UI_INFO_MESSAGE", function(_, text)
+    if not trade or Hidden(text) or text ~= (ERR_TRADE_COMPLETE or "Trade complete.") then return end
+    local t = trade
+    trade = nil
+    Traded(t)
+end)
 
 --------------------------------------------------------------------------------
 -- Old requests fade out: finished after 3 days, unfinished after 21
