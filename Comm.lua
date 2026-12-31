@@ -17,6 +17,7 @@
 --   I  raid teams, seats and Discord sign-ups of the coming raids, from an officer's PC with the
 --      Discord poster (1.9.5+, hello "*S=rev"; see GH.Seats in RaidInvite.lua)
 --   M / Z     birthdays, and whose was announced in guild chat today (1.10.0+, hello "*Z"; see Birthdays.lua)
+--   a  asks for a summon, a portal or food, and who helps (1.11.0+, all capitals are taken; see Rides.lua)
 --   J  one guild bank tab's log, or the gold log (1.3.3+, hello "*L=1"; see Bank.lua)
 -- Whoever hears a hello and holds a newer entry sends it after a short random wait;
 -- if someone else starts sending the same entry first, the others stand down.
@@ -836,6 +837,7 @@ local function OnHello(text, sender, senderRealm)
     if last == "1" then
         hellos[sender] = nil
         Answer(sender, h.list)
+        if GH.Rides then GH.Rides.OnHello() end
     end
 end
 
@@ -897,6 +899,8 @@ GH.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         if GH.Birthdays then GH.Birthdays.Receive(text) end
     elseif kind == "Z" then
         if GH.Birthdays then GH.Birthdays.ReceiveSaid(text) end
+    elseif kind == "a" then
+        if GH.Rides then GH.Rides.Receive(text, sender) end
     elseif kind == "Y" then
         OnSpecs(text, sender)
     elseif kind == "G" then

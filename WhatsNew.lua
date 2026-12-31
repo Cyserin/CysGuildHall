@@ -11,6 +11,14 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.11.0",
+        added = {
+            "Summons, portals and food (Members, then Show, or Need a ride? on Home): ask the guild's Warlocks for a summon and its Mages for a portal or food and water.",
+            "Warlocks and Mages: tick what you help with on that page. When a guildmate asks you get a pop-up with I'll do it, and then an Invite button. Never in a fight, a dungeon or a raid.",
+            "The page shows which guild Warlocks and Mages are online, where they are, and who said they help. Click one to whisper.",
+            "Ask in guild chat too (a tick on the page, off until you turn it on): one line for guildmates who don't run Guild Hall.",
+        },
+    },
     { version = "1.10.3",
         fixed = {
             "No more Lua error from the guild history when a system message comes in during a dungeon or raid fight.",

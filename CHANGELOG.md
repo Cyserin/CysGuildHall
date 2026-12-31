@@ -2,6 +2,15 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.11.0
+- **Summons, portals and food from guildmates** (Need a ride? on Home, Members > Show, or `/guildhall rides`): ask the guild's Warlocks for a summon, or its Mages for a portal or food and water. Free, between guildmates.
+  - Warlocks and Mages tick what they help with. Only they get the pop-up, with an I'll do it button and then Invite. Never in a fight, a dungeon or a raid.
+  - The one who asked sees who is on it. An ask nobody takes runs out after 15 minutes.
+  - The page also shows which guild Warlocks and Mages are online and where they are. Click one to whisper.
+  - Ask in guild chat too (off by default): one line for guildmates who don't run Guild Hall.
+- Guildmates need 1.11.0 to see an ask in Guild Hall.
+- New files: exit and restart World of Warcraft after updating, a /reload is not enough.
+
 ## 1.10.3
 - Fixed a Lua error from the guild history when a system message came in during a dungeon or raid fight.
 

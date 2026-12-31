@@ -187,6 +187,14 @@ local function Todo()
                 if me or not GH.RosterPanel then GH.Window.Open(nil, "birthdays") else GH.RosterPanel.Select(x.who) end
             end }
     end
+    -- a ride you take or asked for, and asks you said you help with
+    for _, r in ipairs(GH.RidePanel and GH.Rides.List() or {}) do
+        local me = GH.Me()
+        if r.by == me or r.cr == me or GH.Rides.CanHelp(r) and GH.Rides.Helping(r.k) then
+            table.insert(out, 1, { icon = GH.Rides.KINDS[r.k].icon, text = (r.by == me and "You need " or GH.Short(r.by) .. " needs ") .. GH.Rides.What(r),
+                sub = GH.Rides.State(r), go = function() GH.Window.Open(nil, "rides") end })
+        end
+    end
     for _, w in ipairs(GH.Requests.Waiting()) do
         local r = w.r
         local c = GH.db.recipes[r.rc]
@@ -303,6 +311,7 @@ local function CalChanged() state.rescan = true; UI.PaintSoon() end
 GH.Listen("PREP", UI.PaintSoon)
 GH.Listen("CRAFTS", UI.PaintSoon)
 GH.Listen("BDAY", UI.PaintSoon)
+GH.Listen("RIDES", UI.PaintSoon)
 GH.Listen("CALREAD", UI.PaintSoon)
 GH.On("CALENDAR_UPDATE_EVENT_LIST", CalChanged)
 GH.On("CALENDAR_UPDATE_GUILD_EVENTS", CalChanged)
@@ -347,8 +356,19 @@ function UI.Build(frame, top)
     panel:Hide()
 
     -- search
-    local search = S.EditBox(panel, 764, 34)
+    local search = S.EditBox(panel, GH.RidePanel and 630 or 764, 34)
     search:SetPoint("TOPLEFT", 16, -16)
+    if GH.RidePanel then
+        local ride = S.Button(panel, 126, 34, "Need a ride?")
+        ride:SetPoint("LEFT", search, "RIGHT", 8, 0)
+        ride:SetScript("OnClick", function() GH.Window.Open(nil, "rides") end)
+        ride:HookScript("OnEnter", function(s)
+            GameTooltip:SetOwner(s, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("Ask guildmates for a summon, a portal or food and water.", 1, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        ride:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     S.SetFont(search, 13)
     search:SetSearch()
     search:SetTextInsets(28, 10, 0, 0)

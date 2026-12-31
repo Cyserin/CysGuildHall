@@ -864,12 +864,12 @@ end
 -- state.tab is the view, GROUP says which tab it lives on.
 --------------------------------------------------------------------------------
 local GROUP = { home = "home", mine = "mine", craft = "craft", crafters = "craft", requests = "craft", gaps = "craft",
-    cal = "raids", invite = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", history = "members", birthdays = "members", options = "options" }
+    cal = "raids", invite = "raids", prep = "raids", bank = "bank", roster = "members", officer = "members", history = "members", birthdays = "members", rides = "members", options = "options" }
 local PAGES = { craft = "Crafting", mine = "My Crafts", raids = "Raids", bank = "Guild bank", members = "Members", options = "Options" }
 local VIEWS = {
     craft = { { "craft", "Items we can make" }, { "crafters", "Crafters" }, { "requests", "Requests" }, { "gaps", "Recipes nobody has" } },
     raids = { { "cal", "Calendar" }, { "invite", "Invite + groups" }, { "prep", "Raid prep" } },   -- invite: officers and raid leaders
-    members = { { "roster", "Members" }, { "birthdays", "Birthdays" }, { "officer", "Officer tools" }, { "history", "History" } },   -- the last two: officers only
+    members = { { "roster", "Members" }, { "rides", "Summons, portals, food" }, { "birthdays", "Birthdays" }, { "officer", "Officer tools" }, { "history", "History" } },   -- the last two: officers only
 }
 local ABOUT = {
     craft = "Pick an item to see who can make it, then ask for it.",
@@ -884,6 +884,7 @@ local ABOUT = {
     roster = "Pick a name for their professions and alts.",
     officer = "Who is due for a promotion, and who has been away.",
     history = "Who joined, left and was promoted, and who not to invite.",
+    rides = "Ask the guild's Warlocks and Mages, or say you help.",
     birthdays = "Whose birthday is next. Set yours on the right.",
     options = "How Guild Hall works for you.",
 }
@@ -1018,6 +1019,8 @@ local function Rebuild()
         if GH.HistoryPanel then GH.HistoryPanel.Paint() end
     elseif state.tab == "birthdays" then
         if GH.BirthdayPanel then GH.BirthdayPanel.Paint() end
+    elseif state.tab == "rides" then
+        if GH.RidePanel then GH.RidePanel.Paint() end
     elseif state.tab == "mine" then
         if GH.CraftsPanel then GH.CraftsPanel.Paint() end
     elseif state.tab == "bank" then
@@ -1828,6 +1831,7 @@ function SetTab(tab)
     end
     if frame.history then frame.history:SetShown(tab == "history") end
     if frame.birthdays then frame.birthdays:SetShown(tab == "birthdays") end
+    if frame.rides then frame.rides:SetShown(tab == "rides") end
     if frame.gbank then frame.gbank:SetShown(tab == "bank") end
     if frame.mine then frame.mine:SetShown(tab == "mine") end
     frame.srcBtn:SetShown(tab == "gaps")
@@ -2659,6 +2663,7 @@ local function Build()
             if v[1] == "invite" and not (GH.RaidInvite and GH.RaidInvite.Allowed()) and state.tab ~= "invite" then text = nil end
             if (v[1] == "officer" or v[1] == "history") and state.tab ~= v[1] and not (GH.RosterPanel and GH.RosterPanel.CanOfficer()) then text = nil end
             if v[1] == "birthdays" and not GH.BirthdayPanel then text = nil end   -- new files need a restart
+            if v[1] == "rides" and not GH.RidePanel then text = nil end
             if v[1] == "requests" then
                 local n = GH.Requests.ForMe()
                 if n > 0 then text = ("%s (%d for you)"):format(text, n) end
@@ -3175,6 +3180,7 @@ local function Build()
     if GH.RosterPanel then frame.roster = GH.RosterPanel.Build(frame) end
     if GH.HistoryPanel then frame.history = GH.HistoryPanel.Build(frame) end
     if GH.BirthdayPanel then frame.birthdays = GH.BirthdayPanel.Build(frame) end
+    if GH.RidePanel then frame.rides = GH.RidePanel.Build(frame) end
     if GH.BankPanel then frame.gbank = GH.BankPanel.Build(frame) end
     if GH.CraftsPanel then frame.mine = GH.CraftsPanel.Build(frame) end
 
