@@ -11,6 +11,17 @@ local WN = {}
 GH.WhatsNew = WN
 
 WN.ENTRIES = {
+    { version = "1.12.0",
+        added = {
+            "New event for a raid: pick Barrow Deeps, Hyjal Summit or Onyxia's Lair, and the title and the number of seats fill in by themselves.",
+            "Raid teams: pick Team 1 to 4 for a raid. The team goes at the end of the title, and the calendar and the raid itself show it in the team's color.",
+            "Seats: pick how many tanks, healers, melee and ranged a raid needs. The Raids page shows how many of each you have, like Melee 3/8.",
+            "With the Discord bot and a raid audit page: melee and ranged seats are kept for melee and ranged until 24 hours before the raid, then any damage in line can take them. Core raiders are still seated first, and a tentative one's seat is still held until that same moment.",
+        },
+        fixed = {
+            "Pressing Edit before an event had loaded opened the form without its description. Now it loads the event first.",
+        },
+    },
     { version = "1.11.0",
         added = {
             "Summons, portals and food (Members, then Show, or Need a ride? on Home): ask the guild's Warlocks for a summon and its Mages for a portal or food and water.",

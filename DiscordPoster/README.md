@@ -68,7 +68,8 @@ This part works together with a raid audit page (a separate GitHub Pages site wi
 - Posts of raids then give out seats: core raiders of the team first, then the tanks and healers still needed, then damage. Earlier sign-ups go first within each step. Everyone else is on the waitlist.
 - A core raider who says Tentative keeps a held seat until 24 hours before the raid. If they sign up after that, they wait in line. Answers given in the game's calendar count from the moment the PC script sends them.
 - When the 24 hours start, the post updates itself while the PC script runs, or at the next button click. To have it on time without the PC, add a Cron Trigger to the Worker (Settings > Trigger events), for example every 15 minutes.
-- The team comes from the event's title ("team 2" or the team's name), else the first team. "25 man" in the title changes the size.
+- The team comes from the event's title ("team 2" or the team's name), else the first team. Guild Hall's New event form (1.12.0+) puts it there.
+- The seats come from that form too: how many tanks, healers, melee and ranged. Melee and ranged seats nobody fits stay open until 24 hours before the raid, then any damage in line takes them. Without numbers from the form: "25 man" in the title, else the raid's own size (Barrow Deeps, Hyjal Summit, Onyxia's Lair), else the team's.
 - A team without core raiders gets the normal post.
 - Guild Hall's Raids and Invite + groups pages show the seats by the same rules. An officer who runs the poster passes them on to the guild in the background after a login or /reload.
 - The audit page's raid planner reads the sign-ups from the bot's address plus `/raids`. That list is public and holds character names, never Discord accounts.

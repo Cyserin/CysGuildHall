@@ -2,6 +2,17 @@
 
 All notable changes to Cys's Guild Hall, by Cyserin (Cys). Newest first.
 
+## 1.12.0
+- **Raid teams and seats in the New event form.** For a raid, pick:
+  - **Raid**: Barrow Deeps (10), Hyjal Summit (20) or Onyxia's Lair (40) fills in the title and the seats.
+  - **Team** 1 to 4: goes at the end of the title, and has its own color on the calendar and on Discord.
+  - **Seats**: how many tanks, healers, melee and ranged. Guild Hall remembers your numbers per raid size.
+- The Raids page shows how many of each you have, like Melee 3/8. The seats are also one line in the event's description, so guildmates without Guild Hall see them too.
+- **Melee and ranged have their own seats** (with the Discord bot and a raid audit page). Seats nobody fits stay open for them until 24 hours before the raid, then any damage in line takes them. Core raiders are still seated first, and a tentative core raider's seat is still held until 24 hours before.
+- Discord post: the team's name and color, and how many of each role are wanted. A raid with Hyjal, Barrow or Onyxia in the title gets that raid's size when nothing else says it.
+- Fixed: pressing Edit before an event had loaded opened the form without its description.
+- For the Discord bot: paste the new `worker.js` into Cloudflare and restart the Discord poster.
+
 ## 1.11.0
 - **Summons, portals and food from guildmates** (Need a ride? on Home, Members > Show, or `/guildhall rides`): ask the guild's Warlocks for a summon, or its Mages for a portal or food and water. Free, between guildmates.
   - Warlocks and Mages tick what they help with. Only they get the pop-up, with an I'll do it button and then Invite. Never in a fight, a dungeon or a raid.

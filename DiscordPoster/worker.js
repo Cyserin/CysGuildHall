@@ -9,7 +9,7 @@
 //
 // Raid teams (optional): with TEAMS_URL set, the post gives out the seats of a raid.
 // Core raiders of the team always get one, then the tanks and healers still needed,
-// then damage. Everyone else is on a waitlist. A core raider who says tentative keeps
+// then damage (melee and ranged apart when the event says how many of each). Everyone else is on a waitlist. A core raider who says tentative keeps
 // a held seat until 24 hours before the raid. The raid planner on the audit page
 // reads the same sign-ups from GET /raids (character names only, no Discord accounts).
 //
@@ -30,6 +30,7 @@
 const API = "https://discord.com/api/v10";
 const GOLD = 0xd9a421;
 const GREY = 0x6b6b6b;
+const TEAM_COLOR = { 1: GOLD, 2: 0x4fa3ff, 3: 0xb884ff, 4: 0xff9a4a };
 const CLASS_ORDER = ["WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID"];
 const CLASS_NAME = { WARRIOR: "Warrior", PALADIN: "Paladin", HUNTER: "Hunter", ROGUE: "Rogue", PRIEST: "Priest",
   SHAMAN: "Shaman", MAGE: "Mage", WARLOCK: "Warlock", DRUID: "Druid" };
@@ -216,7 +217,7 @@ async function fillClasses(env, roster, now) {
 // -----------------------------------------------------------------------------
 const TEAMS_EVERY = 60;  // seconds between two looks at roster.json
 const HOLD = 24 * 3600;  // a tentative core raider's seat is held until this long before the raid
-const LOOK = 4;  // raise it when the look of the post changes: open posts are redone once after a deploy
+const LOOK = 5;  // raise it when the look of the post changes: open posts are redone once after a deploy
 const CORE_MARK = "⭐";
 const TEAM_ROLE = { tank: "T", heal: "H", melee: "M", ranged: "R" };
 
@@ -266,17 +267,44 @@ async function getTeams(env, look) {
 
 function plain(s) { return " " + String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " "; }
 
-// Which team and how many seats: from the event's title ("Raid team 2", "team 2",
-// "25 man"), else the first team with its own size. Only raids have seats.
+// The line Guild Hall (1.12.0+) puts at the end of a raid's description:
+// "Team 2, 20 seats: 2 tanks, 4 healers, 8 melee, 6 ranged" (also in SeatLine / ReadLine, CalendarPanel.lua)
+const SEAT_LINE = /(?:Team (\d+), )?(\d+) seats: (\d+) tanks?, (\d+) healers?, (\d+) melee, (\d+) ranged/;
+const TEAM_LINE = /(?:^|\n)Team (\d+)\s*$/;
+function readLine(desc) {
+  const text = String(desc || "");
+  const m = SEAT_LINE.exec(text);
+  if (m) {
+    const [size, tanks, healers, melee, ranged] = m.slice(2).map(Number);
+    if (size >= 1 && size <= 40 && tanks + healers + melee + ranged <= size) {
+      return { team: m[1], seats: { size, tanks, healers, melee, ranged }, rest: text.replace(SEAT_LINE, "").trim() };
+    }
+  }
+  const t = TEAM_LINE.exec(text);
+  return { team: t ? t[1] : undefined, rest: t ? text.replace(TEAM_LINE, "").trim() : text };
+}
+
+// raids with a fixed size, by a word of their name
+const RAID_SIZE = [["hyjal", 20], ["barrow", 10], ["onyxia", 40]];
+
+// Which team and how many seats. Team: from the title ("Raid team 2", "team 2"), else Guild Hall's
+// line in the description, else the first team. Seats: that line, else "25 man" in the title, else the
+// raid's own size, else the team's. Only raids have seats.
+// any = the melee and ranged numbers don't count anymore: HOLD before the raid they open to any damage.
 function planOf(g, teams) {
   if (!teams || !teams.teams.length || g.kind !== "Raid") return null;
   const title = plain(g.title);
   let team = teams.teams.filter((t) => t.name.trim() && title.includes(plain(t.name))).sort((a, b) => b.name.length - a.name.length)[0];
   const no = / team (\d+) /.exec(title);
   if (!team && no) team = teams.teams.find((t) => plain(t.name).includes(` team ${no[1]} `)) || teams.teams.find((t) => t.id === no[1]);
+  const line = readLine(g.desc);
+  if (!team && line.team) team = teams.teams.find((t) => plain(t.name).includes(` team ${line.team} `)) || teams.teams.find((t) => t.id === line.team);
   team = team || teams.teams[0];
+  const any = Date.now() / 1000 >= g.at - HOLD;
+  if (line.seats) return Object.assign({ team: team.id, name: team.name, any }, line.seats);
   const man = / (\d+) ?man /.exec(title);
-  const size = man && Number(man[1]) >= 5 && Number(man[1]) <= 40 ? Number(man[1]) : team.size;
+  const known = RAID_SIZE.filter(([word]) => title.includes(" " + word));
+  const size = man && Number(man[1]) >= 5 && Number(man[1]) <= 40 ? Number(man[1]) : known.length === 1 ? known[0][1] : team.size;
   // a bigger or smaller raid than usual: healers grow with it, tanks stay
   const healers = size === team.size ? team.healers : Math.round(team.healers * size / team.size);
   return { team: team.id, name: team.name, size, tanks: team.tanks, healers };
@@ -285,7 +313,7 @@ function planOf(g, teams) {
 // Same rules in the raid planner (lineup() in the audit page's index.html) and in Guild Hall
 // (Seats() in RaidInvite.lua): change all three.
 // Core first, always; then the held seats of tentative core. Then tanks and healers up to the
-// numbers wanted, then damage. Within each step: raiders of this team, its bench, reserves,
+// numbers wanted, then damage (fill()). Within each step: raiders of this team, its bench, reserves,
 // other teams; earlier sign-ups first.
 // line = people in line, in order: { n, r, held, late }. A late core raider (was tentative when the
 // held seats opened up) never takes the seat of someone who signed up before, but keeps a seat
@@ -306,6 +334,8 @@ function seat(plan, teams, line) {
   return fill(plan, all);
 }
 
+// With plan.melee / plan.ranged, damage is seated up to those numbers too and the seats nobody
+// fits stay open, until plan.any. Flex and no role take either kind.
 function fill(plan, people) {
   let rest = people.slice().sort((a, b) => a.k - b.k || a.i - b.i);
   const seated = [];
@@ -336,13 +366,30 @@ function fill(plan, people) {
     for (let i = 0; i < need; i++) open.push(r);
   }
   open.length = Math.min(open.length, free());
-  take((x) => x.r !== "T" && x.r !== "H", Math.max(0, free() - open.length));
+  const damage = (x) => x.r !== "T" && x.r !== "H";
+  const split = plan.melee != null && !plan.any;
+  const left = { M: plan.melee || 0, R: plan.ranged || 0 };
+  if (split) {
+    let more = Math.max(0, plan.size - plan.tanks - plan.healers - left.M - left.R);  // seats for any damage
+    const use = (r) => { if (left[r] > 0) left[r]--; else more = Math.max(0, more - 1); };
+    for (const x of seated) if (x.r in left) use(x.r);
+    take((x) => {
+      if (!damage(x) || free() <= open.length || (x.r in left && left[x.r] + more <= 0)) return false;
+      if (x.r in left) use(x.r);
+      return true;
+    }, 99);
+    let n = free() - open.length;
+    while (left.M + left.R > n) left[left.M >= left.R ? "M" : "R"]--;
+    for (const r of ["M", "R"]) for (let i = 0; i < left[r]; i++) open.push(r);
+  } else {
+    take(damage, Math.max(0, free() - open.length));
+  }
   // no seat left to hold: they're simply tentative
   const wait = rest.filter((x) => !x.held).map((x) => Object.assign(x, {
     why: x.k === 0 ? "every seat is taken by core raiders"
       : x.r === "T" && has("T") >= plan.tanks ? "there are enough tanks"
       : x.r === "H" && has("H") >= plan.healers ? "there are enough healers"
-      : free() > 0 ? "the open seats are held for " + [...new Set(open)].map((r) => (r === "T" ? "a tank" : "a healer")).join(" and ")
+      : free() > 0 ? "the open seats are held for " + [...new Set(open)].map((r) => ({ T: "a tank", H: "a healer", M: "melee", R: "ranged" })[r]).join(" and ")
       : "the raid is full",
   })).sort((a, b) => a.k - b.k || a.i - b.i);
   while (open.length < free()) open.push("D");
@@ -403,7 +450,7 @@ async function raids(env, ctx) {
     const plan = ev && !ev.gameObj.cancelled && planOf(ev.gameObj, teams);
     if (!plan) continue;
     events.push({ key: ev.key, title: ev.gameObj.title, at: ev.gameObj.at, team: plan.team, size: plan.size, tanks: plan.tanks, healers: plan.healers,
-      hold: ev.gameObj.at - HOLD,
+      melee: plan.melee, ranged: plan.ranged, hold: ev.gameObj.at - HOLD,
       who: answers(ev, await getSignups(env, ev.key)).map((p) => ({ n: p.n, c: p.c, r: p.r, b: p.b, late: p.late })) });
   }
   return json({ events }, 200, open);
@@ -468,6 +515,9 @@ function render(ev, signups, env, teams) {
   const out = who.filter((p) => p.b === "out");
   const at = g.at;
   const L = g.cancelled ? null : seatsOf(ev, signups, teams);
+  const plan = L ? L.plan : planOf(g, teams);
+  const line = readLine(g.desc);
+  const aim = plan || (g.kind === "Raid" && line.seats) || null;  // the numbers wanted
   const tent = who.filter((p) => p.b === "tentative" && !isHeld(p.n));
   const inRaid = L ? L.seated.map((x) => x.p) : going;
   const ci = (c) => (c && E.cls[c]) || E.role.none;
@@ -475,7 +525,7 @@ function render(ev, signups, env, teams) {
 
   const lines = [];
   if (g.cancelled) lines.push("**This event was cancelled.**", "");
-  if (g.desc) lines.push(g.desc, "");
+  if (line.rest) lines.push(line.rest, "");
   const head = [];
   if (g.by) head.push(`👑 **${safe(g.by)}**`);
   head.push(`👥 **${going.length}** signed up`);
@@ -483,10 +533,12 @@ function render(ev, signups, env, teams) {
   lines.push(head.join("   "));
   lines.push(`📅 <t:${at}:D>   🕗 <t:${at}:t>   ⏳ <t:${at}:R>`, "");
   if (L) {
-    const need = [["T", "tank"], ["H", "healer"], ["D", "any damage"]].map(([r, l]) => [L.open.filter((x) => x === r).length, l]).filter((x) => x[0]);
+    const need = [["T", "tank"], ["H", "healer"], ["M", "melee"], ["R", "ranged"], ["D", "any damage"]].map(([r, l]) => [L.open.filter((x) => x === r).length, l]).filter((x) => x[0]);
     const held = L.seated.filter((x) => x.held).length;
     if (held) lines.push(`⏳ **${held}** ${held === 1 ? "seat" : "seats"} held for tentative core until <t:${L.cut}:f>`, "");
-    if (need.length) lines.push("**Still open:** " + need.map(([n, l]) => `${n} ${l}${n > 1 && l !== "any damage" ? "s" : ""}`).join(", "), "");
+    if (need.length) lines.push("**Still open:** " + need.map(([n, l]) => `${n} ${l}${n > 1 && (l === "tank" || l === "healer") ? "s" : ""}`).join(", "));
+    if (L.open.includes("M") || L.open.includes("R")) lines.push(`Open melee and ranged seats go to any damage from <t:${L.cut}:f>`);
+    if (need.length) lines.push("");
   }
   // class totals of everyone going (with seats: everyone who has one): "🤎 2 Warriors   💗 3 Paladins"
   const classes = CLASS_ORDER.concat([...new Set(inRaid.map((p) => p.c).filter((c) => c && !CLASS_ORDER.includes(c)))]);
@@ -510,7 +562,9 @@ function render(ev, signups, env, teams) {
   for (const [r, label] of [["T", "Tanks"], ["H", "Healers"], [null], ["M", "Melee"], ["R", "Ranged"], [null]]) {
     if (!r) { fields.push({ name: "\u200b", value: "\u200b", inline: true }); continue; }
     const list = inRaid.filter((p) => roleOf.get(p) === r);
-    fields.push({ name: `${E.role[r]} ${label} (${list.length})`, inline: true,
+    // "Melee (3/8)": how many of the number wanted
+    const want = aim && (L || line.seats) ? { T: aim.tanks, H: aim.healers, M: aim.melee, R: aim.ranged }[r] : null;
+    fields.push({ name: `${E.role[r]} ${label} (${list.length}${want != null ? "/" + want : ""})`, inline: true,
       value: list.length ? cut(list.map(row).join("\n"), 1024) : "-" });
   }
   // players who fill whatever is needed, on a line of their own
@@ -535,11 +589,15 @@ function render(ev, signups, env, teams) {
   fields.push({ name: "​", inline: false,
     value: "✨ Sign up, see who's coming and find your guild's crafters in game: get **[Cys's Guild Hall on CurseForge](https://www.curseforge.com/projects/1817389)**" });
 
+  // which team: named on top, each with its own color. Guilds with one team don't see it.
+  const teamName = plan && teams && teams.teams.length > 1 ? plan.name : g.kind === "Raid" && line.team ? "Team " + line.team : "";
+  const teamNo = (/(\d+)\s*$/.exec(teamName) || [])[1] || (teamName && plan ? plan.team : "");
+
   const embed = {
-    author: { name: cut(g.guild ? `${g.guild} · ${g.kind || "Event"}` : (g.kind || "Event"), 256) },
+    author: { name: cut([g.guild, g.kind || "Event", teamName].filter(Boolean).join(" · "), 256) },
     title: cut(g.cancelled ? `~~${g.title}~~  (Cancelled)` : g.title, 256),
     description: cut(lines.join("\n"), 4000),
-    color: g.cancelled ? GREY : GOLD,
+    color: g.cancelled ? GREY : TEAM_COLOR[teamNo] || GOLD,
     fields,
     footer: { text: (core.size ? `${CORE_MARK} Core raider: seated first\n` : "") + "Cys's Guild Hall · Sign up with the buttons or in game: Guild Hall > Raids" },
     timestamp: new Date().toISOString(),

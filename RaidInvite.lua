@@ -95,6 +95,7 @@ end
 --   body = characters^event^event...
 --   characters = name,team,c|m|,role;...   (c core, m main, nothing = bench or no team)
 --   event = key,team,size,tanks,healers,cut;name,class,role,answer,time;...;!name,time (late)
+--     and #melee,ranged when the event says how many of each (1.12.0+, older versions skip it)
 --------------------------------------------------------------------------------
 local D = {}
 GH.Seats = D
@@ -118,6 +119,7 @@ local function Encode(list)
         local p = t.plans[e.key]
         if e.ct == "GUILD_EVENT" and not e.over and p and Field(e.key) == e.key then
             local ev = { table.concat({ e.key, Field(p.team), p.size or 0, p.tanks or 0, p.healers or 0, GH.To36(p.cut) }, ",") }
+            if p.melee then ev[2] = ("#%d,%d"):format(p.melee, p.ranged or 0) end
             for _, s in ipairs(dc[e.key] or {}) do
                 if s.n and MARK[s.b] then
                     ev[#ev + 1] = table.concat({ Field(s.n), Field(s.c), Field(s.r), MARK[s.b], GH.To36(s.o or s.t) }, ",")
@@ -152,6 +154,7 @@ local function Decode(body)
             local key, team, size, tanks, healers, cut, rest = part:match("^([^,;]+),([^,;]*),(%d+),(%d+),(%d+),(%w+)(.*)$")
             if key and tonumber(size) <= 40 then
                 local late, dc = {}, {}
+                local melee, ranged = rest:match(";#(%d+),(%d+)")
                 for item in rest:gmatch("[^;]+") do
                     local ln, lt = item:match("^!([^,]+),(%w+)$")
                     local n, c, r, b, o = item:match("^([^,!]+),([^,]*),([^,]*),([gtor]),(%w+)$")
@@ -162,7 +165,7 @@ local function Decode(body)
                     end
                 end
                 out.plans[key] = { team = Text(team), size = tonumber(size), tanks = tonumber(tanks), healers = tonumber(healers),
-                    cut = GH.From36(cut) or 0, late = late }
+                    melee = tonumber(melee), ranged = tonumber(ranged), cut = GH.From36(cut) or 0, late = late }
                 out.dc[key] = dc
             end
         end
@@ -302,12 +305,14 @@ end
 local function Hand(p) return picks[state.key] and picks[state.key][p.low] end
 
 -- Hands out the seats to a list of { p, i, k, r, own }: core (k below 1), ticked by hand, tanks and
--- healers up to the numbers wanted, then damage. Returns who got one, how many, open, the rest, roles.
+-- healers up to the numbers wanted, then damage. With plan.melee / plan.ranged, damage is seated up to
+-- those numbers and the seats nobody fits stay open until plan.cut; then any damage takes them.
+-- Returns who got one, how many, open, the rest, roles.
 local function Fill(plan, people)
     local rest, got = {}, {}
     for i, x in ipairs(people) do rest[i] = x end
     table.sort(rest, function(a, b) if a.k ~= b.k then return a.k < b.k end return a.i < b.i end)
-    local seated, has = 0, { T = 0, H = 0, F = 0 }
+    local seated, has = 0, { T = 0, H = 0, F = 0, M = 0, R = 0 }
     local function Take(f, max)
         local n, keep = 0, {}
         for _, x in ipairs(rest) do
@@ -323,7 +328,7 @@ local function Fill(plan, people)
     end
     Take(function(x) return x.k < 1 end, 99)
     Take(function(x) return x.own end, 99)
-    local open, spare = { T = 0, H = 0, D = 0 }, has.F
+    local open, spare = { T = 0, H = 0, M = 0, R = 0, D = 0 }, has.F
     for _, want in ipairs({ { "T", plan.tanks or 0 }, { "H", plan.healers or 0 } }) do
         local r = want[1]
         local need = math.max(0, want[2] - has[r])
@@ -339,8 +344,28 @@ local function Fill(plan, people)
     end
     open.T = math.min(open.T, plan.size - seated)
     open.H = math.min(open.H, plan.size - seated - open.T)
-    Take(function(x) return x.r ~= "T" and x.r ~= "H" end, math.max(0, plan.size - seated - open.T - open.H))
-    open.D = math.max(0, plan.size - seated - open.T - open.H)
+    local function Damage(x) return x.r ~= "T" and x.r ~= "H" end
+    local function Left() return math.max(0, plan.size - seated - open.T - open.H) end
+    if plan.melee and GetServerTime() < (plan.cut or 0) then
+        local left = { M = plan.melee, R = plan.ranged or 0 }
+        -- seats for any damage
+        local more = math.max(0, plan.size - (plan.tanks or 0) - (plan.healers or 0) - left.M - left.R)
+        local function Use(r) if left[r] > 0 then left[r] = left[r] - 1 else more = math.max(0, more - 1) end end
+        for r in pairs(left) do for _ = 1, has[r] do Use(r) end end
+        Take(function(x)
+            if not Damage(x) or Left() <= 0 or (left[x.r] and left[x.r] + more <= 0) then return false end
+            if left[x.r] then Use(x.r) end
+            return true
+        end, 99)
+        while left.M + left.R > Left() do
+            local r = left.M >= left.R and "M" or "R"
+            left[r] = left[r] - 1
+        end
+        open.M, open.R = left.M, left.R
+    else
+        Take(Damage, Left())
+    end
+    open.D = Left() - open.M - open.R
     return got, seated, open, rest, has
 end
 
@@ -357,7 +382,7 @@ end
 -- never takes the seat of someone who signed up before, but keeps one that was still free then.
 -- Tentative and standby (when picked) only fill what is left after everyone going.
 -- Sets p.core, p.seat, p.held, p.sr (role of the seat), p.wait (place on the waitlist), p.why; returns
--- taken, open = { T, H, D }, plan. With key: that event, without the ticks and Who to tick of this page.
+-- taken, open = { T, H, M, R, D }, plan. With key: that event, without the ticks and Who to tick of this page.
 local function Seats(people, key)
     local plan, chars = SeatPlan(key)
     local mode = key and "going" or WhoMode()
@@ -401,6 +426,7 @@ local function Seats(people, key)
             x.p.wait = n
             x.p.why = x.k == 0 and "every seat is taken by core raiders" or x.r == "T" and has.T >= (plan.tanks or 0) and "there are enough tanks"
                 or x.r == "H" and has.H >= (plan.healers or 0) and "there are enough healers"
+                or free > 0 and (x.r == "M" or x.r == "R") and open.M + open.R > 0 and "there are enough " .. (x.r == "M" and "melee" or "ranged")
                 or free > 0 and "the open seats are held for a tank or healer" or "the raid is full"
         end
     end
@@ -469,7 +495,7 @@ function R.SeatsOf(key, list)
     end
     local taken, open, _, wait = Seats(people, key)
     if not taken then return nil end
-    return by, { taken = taken, size = plan.size, open = open, wait = wait }
+    return by, { taken = taken, size = plan.size, open = open, wait = wait, plan = plan }
 end
 
 local function People()
@@ -518,7 +544,7 @@ local function People()
     return out, g, age, byLow
 end
 R.People = People
-function R.Info() return state.seats end   -- { taken, size, wait, open = { T, H, D } }; nil without raid teams
+function R.Info() return state.seats end   -- { taken, size, wait, open = { T, H, M, R, D } }; nil without raid teams
 
 --------------------------------------------------------------------------------
 -- Jobs: a list of things to do, a few per tick. The game may want a click for some of
@@ -944,7 +970,7 @@ local function SeatLine()
     local s = state.seats
     if not s then return "" end
     local need = {}
-    for _, o in ipairs({ { "T", "tank", "tanks" }, { "H", "healer", "healers" }, { "D", "any damage", "any damage" } }) do
+    for _, o in ipairs({ { "T", "tank", "tanks" }, { "H", "healer", "healers" }, { "M", "melee", "melee" }, { "R", "ranged", "ranged" }, { "D", "any damage", "any damage" } }) do
         local n = s.open[o[1]]
         if n > 0 then need[#need + 1] = n .. " " .. (n == 1 and o[2] or o[3]) end
     end
@@ -1259,7 +1285,7 @@ function R.Build(frame)
         Paint()
     end)
     panel.who:SetPoint("LEFT", panel.event, "RIGHT", 6, 0)
-    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one. With raid teams set up, seats go to core raiders first (a tentative one's seat is held until 24 hours before the raid), then the tanks and healers still needed, then damage. Taking the tick off someone gives the seat to the next in line.")
+    Tip(panel.who, "Who to tick", "Sets the ticks in the list below. Click a name to change one. With raid teams set up, seats go to core raiders first (a tentative one's seat is held until 24 hours before the raid), then the tanks and healers still needed, then damage (melee and ranged apart when the event says how many of each). Taking the tick off someone gives the seat to the next in line.")
 
     panel.head = S.Heading(panel, "Invite list")
     panel.head:SetPoint("TOPLEFT", 17, -40)

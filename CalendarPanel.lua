@@ -22,7 +22,7 @@ local DETAIL_H = 417
 local panel
 -- view = the month shown, counted from this one (-1, 0 or 1); formOpen = New event / Edit is open
 local state = { sel = nil, view = 0, formOpen = false, whoOff = 0, events = {}, opened = nil, info = nil, invites = nil, locked = false,
-    form = { kind = "s", type = 0, day = 0, hour = 7, min = 0, ampm = "PM" } }
+    form = { kind = "s", type = 0, day = 0, hour = 7, min = 0, ampm = "PM", raid = "", team = 0, size = 0, T = 0, H = 0, M = 0, R = 0 } }
 
 local WD = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
 local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
@@ -158,6 +158,82 @@ end
 local Paint
 
 local function Label(parent, text) return S.Heading(parent, text) end
+
+--------------------------------------------------------------------------------
+-- Raid team and seats of an event. Both are plain text in the game's calendar, so everyone has them:
+-- the team at the end of the title ("Hyjal Summit - Team 2"), the seats as the last line of the
+-- description ("Team 2, 20 seats: 2 tanks, 4 healers, 8 melee, 6 ranged"). worker.js reads the same line.
+--------------------------------------------------------------------------------
+local RAIDS = { { "Barrow Deeps", 10, "barrow" }, { "Hyjal Summit", 20, "hyjal" }, { "Onyxia's Lair", 40, "onyxia" } }
+local DEFAULT_SEATS = { [10] = { 2, 2, 3, 3 }, [15] = { 2, 3, 5, 5 }, [20] = { 2, 4, 7, 7 }, [25] = { 3, 5, 9, 8 }, [40] = { 4, 10, 13, 13 } }
+local TEAM_HEX = { "e8b54a", "4fa3ff", "b884ff", "ff9a4a" }
+local TITLE_MAX, DESC_MAX = 31, 255
+local SEAT_PATTERN = "(%d+) seats: (%d+) tanks?, (%d+) healers?, (%d+) melee, (%d+) ranged"
+
+local function SeatLine(f)
+    local team = (f.team or 0) > 0 and "Team " .. f.team or nil
+    if (f.size or 0) < 1 then return team or "" end
+    return ("%s%d seats: %d tank%s, %d healer%s, %d melee, %d ranged"):format(team and team .. ", " or "", f.size,
+        f.T, f.T == 1 and "" or "s", f.H, f.H == 1 and "" or "s", f.M, f.R)
+end
+
+-- a description -> the text without that line, { team, size, T, H, M, R } (nil without one)
+local function ReadLine(desc)
+    desc = desc or ""
+    local at, to, size, t, h, m, r = desc:find(SEAT_PATTERN)
+    if at then
+        local before = desc:sub(1, at - 1)
+        local team = before:match("Team (%d+), $")
+        if team then before = before:gsub("Team %d+, $", "") end
+        local rest = (before .. desc:sub(to + 1)):gsub("^%s+", ""):gsub("%s+$", "")
+        return rest, { team = tonumber(team) or 0, size = tonumber(size), T = tonumber(t), H = tonumber(h), M = tonumber(m), R = tonumber(r) }
+    end
+    local rest, team = ("\n" .. desc):match("^(.*)\nTeam (%d+)%s*$")
+    if team then return (rest:gsub("^%s+", ""):gsub("%s+$", "")), { team = tonumber(team), size = 0 } end
+    return desc, nil
+end
+
+-- "Hyjal Summit - Team 2" -> "Hyjal Summit", 2
+local function SplitTitle(title)
+    local at, _, team = title:find("%s*[%-,:]?%s*%f[%a][Tt]eam%s+(%d+)%s*$")
+    if not at or tonumber(team) < 1 or tonumber(team) > 9 then return title, 0 end
+    local rest = title:sub(1, at - 1):gsub("%s+[Rr]aid$", ""):gsub("%s*[%-,:]$", "")
+    if rest == "" then return title, tonumber(team) end
+    return rest, tonumber(team)
+end
+UI.SeatLine, UI.ReadLine, UI.SplitTitle = SeatLine, ReadLine, SplitTitle
+
+-- the guild has more than one raid team on its raid audit page
+local function ManyTeams()
+    local t = GH.Seats and GH.Seats.Teams()
+    local first
+    for _, c in pairs(t and t.chars or {}) do
+        if c.team then
+            if first and first ~= c.team then return true end
+            first = c.team
+        end
+    end
+    return false
+end
+
+-- an event's title without the team, and its team (0 = none)
+local function TitleTeam(e)
+    if e.type ~= 0 then return e.title, 0 end
+    local title, team = SplitTitle(e.title)
+    if team == 0 and state.opened == e.key and state.info then
+        local _, f = ReadLine(state.info.description)
+        team = f and f.team or 0
+    end
+    if team == 0 then
+        local t = GH.Seats and GH.Seats.Teams()
+        local plan = t and t.plans[e.key]
+        if plan and ManyTeams() then team = tonumber(plan.team) or 0 end
+    end
+    return title, team
+end
+local function TeamText(team, long)
+    return ("|cff%s%s%d|r"):format(TEAM_HEX[team] or "d6c49e", long and "Team " or "T", team)
+end
 
 local function StatusText(st)
     local s = STATUS[st]
@@ -718,13 +794,41 @@ end
 
 local ExitEdit
 
+local function IsRaid() return state.form.type == 0 and (state.form.kind ~= "a" or state.edit ~= nil) end
+
+-- the title and description as they go to the game's calendar; nil and why when something is off
+local function FormText()
+    local f = state.form
+    local title = (panel.titleBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if title == "" then return nil, "Give the event a title." end
+    local desc = (panel.descBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if not IsRaid() then return title, desc end
+    if f.size > 0 and f.T + f.H + f.M + f.R > f.size then
+        return nil, ("That's %d people for %d seats. Take some off."):format(f.T + f.H + f.M + f.R, f.size)
+    end
+    title = SplitTitle(title)
+    -- a long title has no room for the team: then it is only in the description
+    if f.team > 0 and #title + 9 <= TITLE_MAX then title = title .. " - Team " .. f.team end
+    local line = SeatLine(f)
+    if line ~= "" then
+        if #desc + #line + 1 > DESC_MAX then return nil, "The description is too long, shorten it a little." end
+        desc = desc == "" and line or desc .. "\n" .. line
+    end
+    GH.db.settings.calTeam = f.team
+    if f.size > 0 then
+        GH.db.settings.calSeats = GH.db.settings.calSeats or {}
+        GH.db.settings.calSeats[f.size] = { f.T, f.H, f.M, f.R }
+    end
+    return title, desc
+end
+
 local function Save()
     local f = state.form
     local e
     for _, x in ipairs(state.events) do if x.key == state.edit then e = x end end
     if not e then ExitEdit(); Msg("That event is gone from the calendar.", true); return end
-    local title = (panel.titleBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if title == "" then Msg("Give the event a title.", true); return end
+    local title, desc = FormText()
+    if not title then Msg(desc, true); return end
     if state.opened ~= e.key or not C_Calendar.IsEventOpen() then
         state.sel = e.key
         OpenSel()
@@ -741,7 +845,7 @@ local function Save()
     local ok, err = pcall(function()
         C_Calendar.EventSetType(f.type)
         C_Calendar.EventSetTitle(title)
-        C_Calendar.EventSetDescription(panel.descBox:GetText() or "")
+        C_Calendar.EventSetDescription(desc)
         C_Calendar.EventSetDate(m, d, y)
         C_Calendar.EventSetTime(h, f.min)
         if C_Calendar.EventHaveSettingsChanged() then C_Calendar.UpdateEvent() end
@@ -755,8 +859,8 @@ end
 local function Create()
     if state.edit then return Save() end
     local f = state.form
-    local title = (panel.titleBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if title == "" then Msg("Give the event a title.", true); return end
+    local title, desc = FormText()
+    if not title then Msg(desc, true); return end
     local now = C_DateAndTime.GetCurrentCalendarTime()
     local y, m, d = DayAfter(now, f.day)
     local h = (f.hour % 12) + (f.ampm == "PM" and 12 or 0)
@@ -766,11 +870,11 @@ local function Create()
     end
     local ok, err = pcall(function()
         if C_Calendar.IsEventOpen() then C_Calendar.CloseEvent() end
-        state.opened = nil
+        state.opened, state.tried = nil, nil
         if f.kind == "a" then C_Calendar.CreateGuildAnnouncementEvent() else C_Calendar.CreateGuildSignUpEvent() end
         C_Calendar.EventSetType(f.type)
         C_Calendar.EventSetTitle(title)
-        C_Calendar.EventSetDescription(panel.descBox:GetText() or "")
+        C_Calendar.EventSetDescription(desc)
         C_Calendar.EventSetDate(m, d, y)
         C_Calendar.EventSetTime(h, f.min)
         if not C_Calendar.CanAddEvent() then
@@ -860,10 +964,12 @@ local function PaintCell(c, sel)
             local roomy = shown == 1
             chip.text:SetWordWrap(roomy and #c.born == 0)   -- a birthday below leaves one line for the title
             chip.text:SetHeight(roomy and 0 or h - 1)   -- 0 = as tall as the title
-            chip.text:SetText(e.title)
+            local title, team = TitleTeam(e)
+            -- the team goes beside the time, or in front of the title when there is no time line
+            chip.text:SetText((team > 0 and not roomy) and TeamText(team) .. " " .. title or title)
             -- a longer title is cut at two lines: keep the time right under them
             if roomy and #c.born > 0 then chip.text:SetHeight(12) elseif roomy and chip.text:GetStringHeight() > 26 then chip.text:SetHeight(24) end
-            chip.time:SetText(roomy and Short12(e.t) or "")
+            chip.time:SetText(roomy and Short12(e.t) .. (team > 0 and " " .. TeamText(team) or "") or "")
             chip:SetAlpha(e.over and 0.5 or 1)
             chip:Show()
         else
@@ -1016,7 +1122,12 @@ local function PaintWho(y, bottom)
         return a < b
     end)
     table.sort(wait, function(a, b) return by[a].wait < by[b].wait end)
+    local aim = state.want
+    if not aim and info and info.plan then
+        aim = { size = info.size, T = info.plan.tanks, H = info.plan.healers, M = info.plan.melee, R = info.plan.ranged }
+    end
     local total = info and ("%d of %d seats, %d going"):format(info.taken, info.size, n[1])
+        or aim and ("%d going, %d seats"):format(n[1], aim.size)
         or n[1] .. " going" .. (discord > 0 and (" (%d from Discord)"):format(discord) or "")
     d.whoHead:SetText("Who is coming  |cffd6c49e" .. total .. "|r")
     y = y - 18
@@ -1077,7 +1188,9 @@ local function PaintWho(y, bottom)
     state.whoOff = math.min(state.whoOff, state.whoMax)
     for _, c in ipairs(d.cols) do
         local people = roles[c.role]
-        c.head:SetText(("%s |cffd6c49e%d|r"):format(c.title, #people))
+        -- "Melee 3/8": how many of the number wanted
+        local max = aim and aim[c.role]
+        c.head:SetText(("%s |cff%s%d%s|r"):format(c.title, max and #people >= max and "4fd66b" or "d6c49e", #people, max and "/" .. max or ""))
         for i = 1, math.max(rows, #c.rows) do
             local p = i <= rows and people[state.whoOff + i] or nil
             local r = c.rows[i]
@@ -1111,7 +1224,8 @@ local function PaintDetail(e)
         return
     end
     local announce = e.ct == "GUILD_ANNOUNCEMENT"
-    d.title:SetText(e.title)
+    local title, team = TitleTeam(e)
+    d.title:SetText(title .. (team > 0 and "  " .. TeamText(team, true) or ""))
     d.you:SetText(announce and "" or YouText(e))
     local list = not announce and state.invites or nil
     state.seatBy, state.seatInfo = nil, nil
@@ -1129,7 +1243,9 @@ local function PaintDetail(e)
         d.by:SetText("Invite" .. ((e.by and e.by ~= "") and (" from " .. Who(e.by)) or (by and (" from " .. Who(by)) or "")))
     end
     local y = -70
-    local desc = info and info.description or ""
+    local desc, want = info and info.description or "", nil
+    if e.type == 0 and not announce then desc, want = ReadLine(desc) end
+    state.want = want and want.size > 0 and want or nil
     d.desc:SetText(desc)
     d.desc:SetShown(desc ~= "")
     if desc ~= "" then
@@ -1199,6 +1315,7 @@ local function PaintForm()
     panel.formHead:SetText(edit and "Edit event" or "New event")
     panel.formNote:SetText(edit and "Change what you need, then Save." or "Click a day on the calendar to pick it.")
     panel.addBtn:SetLabel(edit and "Save" or "Add event")
+    panel.LayoutForm()
     panel.kindDrop:SetShown(not edit)
     panel.kindDrop:Refresh()
     panel.extra:SetShown(not edit and state.form.kind ~= "a")
@@ -1267,6 +1384,36 @@ function UI.Select(key)
     Paint()
 end
 
+-- the usual numbers for a raid of this size: the ones you used last time
+local function FillSeats(size)
+    local f = state.form
+    f.size = size
+    local n = GH.db.settings.calSeats and GH.db.settings.calSeats[size] or DEFAULT_SEATS[size] or { 0, 0, 0, 0 }
+    f.T, f.H, f.M, f.R = n[1], n[2], n[3], n[4]
+end
+local function RaidOf(title)
+    title = (title or ""):lower()
+    local hit
+    for _, r in ipairs(RAIDS) do
+        if title:find(r[3], 1, true) then
+            if hit then return nil end   -- "Barrow Deeps or Hyjal"
+            hit = r
+        end
+    end
+    return hit
+end
+local function PickRaid(name)
+    local f = state.form
+    f.raid = name
+    for _, r in ipairs(RAIDS) do
+        if r[1] == name then
+            panel.titleBox:SetText(name)
+            FillSeats(r[2])
+        end
+    end
+    Paint()
+end
+
 local function FillForm(e)
     local f = state.form
     local now = C_DateAndTime.GetCurrentCalendarTime()
@@ -1275,8 +1422,23 @@ local function FillForm(e)
     f.hour = e.t.hour % 12 == 0 and 12 or e.t.hour % 12
     f.min = e.t.minute - e.t.minute % 15
     f.ampm = e.t.hour >= 12 and "PM" or "AM"
-    panel.titleBox:SetText(e.title or "")
-    panel.descBox:SetText(state.info and state.info.description or "")
+    local title, desc = e.title or "", state.opened == e.key and state.info and state.info.description or ""
+    f.raid, f.team, f.size = "", 0, 0
+    if f.type == 0 then
+        local _, team = TitleTeam(e)
+        local line
+        title = SplitTitle(title)
+        desc, line = ReadLine(desc)
+        local r = RaidOf(title)
+        f.raid, f.team = r and r[1] or "", team
+        if line and line.size > 0 then
+            f.size, f.T, f.H, f.M, f.R = line.size, line.T, line.H, line.M, line.R
+        else
+            FillSeats(0)   -- made without seats: stays like that until a number is picked
+        end
+    end
+    panel.titleBox:SetText(title)
+    panel.descBox:SetText(desc)
     for _, dd in ipairs(panel.formDrops) do dd:Refresh() end
 end
 
@@ -1284,12 +1446,22 @@ end
 local function OpenNew(day)
     state.edit, state.formOpen = nil, true
     state.form.day = day or 0
+    state.form.raid = ""
+    state.form.team = GH.db.settings.calTeam or (ManyTeams() and 1 or 0)
+    FillSeats(0)
     for _, dd in ipairs(panel.formDrops) do dd:Refresh() end
     Msg("")
     Paint()
 end
 
 local function EnterEdit(e)
+    -- without its description, Save would take the text and the seats off the event
+    if state.opened ~= e.key or not state.info then
+        state.sel = e.key
+        OpenSel()
+        Msg("Loading the event, press Edit again in a moment.")
+        return
+    end
     state.edit, state.formOpen = e.key, true
     FillForm(e)
     Msg("")
@@ -1685,7 +1857,9 @@ local function BuildCell(parent)
             local e = s.data
             if not e then return end
             GameTooltip:SetOwner(s, "ANCHOR_TOP")
-            GameTooltip:SetText(e.title, 1, 1, 1)
+            local title, team = TitleTeam(e)
+            GameTooltip:SetText(title, 1, 1, 1)
+            if team > 0 then GameTooltip:AddLine(TeamText(team, true), 1, 1, 1) end
             GameTooltip:AddLine(WhenText(e.t), 0.84, 0.77, 0.62)
             if e.ct ~= "GUILD_ANNOUNCEMENT" then GameTooltip:AddLine(YouText(e)) end
             if #c.list > CHIPS then GameTooltip:AddLine("Mouse wheel: more events this day.", 0.84, 0.77, 0.62) end
@@ -1711,37 +1885,95 @@ local function BuildForm()
     panel.formNote = S.Text(box, 11, SOFT)
     panel.formNote:SetPoint("TOPLEFT", 12, -36)
     local X = 92
-    local function Row(text, y, parent)
-        local l = S.Text(parent or box, 12, SOFT)
-        l:SetPoint("TOPLEFT", 12, y - 5)
+    -- every line of the form is a frame of its own, so the raid lines can come and go (LayoutForm)
+    local lines = {}
+    local function Row(text, parent)
+        local line = parent
+        if not line then
+            line = CreateFrame("Frame", nil, box)
+            line:SetSize(380, 24)
+            lines[#lines + 1] = line
+        end
+        local l = S.Text(line, 12, SOFT)
+        l:SetPoint("TOPLEFT", 12, -5)
         l:SetText(text)
+        return line
     end
 
-    Row("Title", -66)
-    local title = S.EditBox(box, 282, 24)
-    title:SetPoint("TOPLEFT", X, -66)
-    title:SetMaxLetters(31)
-    title.hint:SetText("Like Barrows Deep")
-    title:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
-    title:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
-    panel.titleBox = title
-
-    Row("What", -100)
-    local typ = S.Dropdown(box, 100, 24, function()
+    local what = Row("What")
+    local typ = S.Dropdown(what, 100, 24, function()
         local items = {}
         for i = 0, 4 do items[#items + 1] = { i, TYPES[i] } end
         return items
-    end, function() return f.type end, function(v) f.type = v end)
-    typ:SetPoint("TOPLEFT", X, -100)
-    local kind = S.Dropdown(box, 130, 24, function()
+    end, function() return f.type end, function(v) f.type = v; Paint() end)
+    typ:SetPoint("TOPLEFT", X, 0)
+    local kind = S.Dropdown(what, 130, 24, function()
         return { { "s", "Sign-up event" }, { "a", "Announcement" } }
     end, function() return f.kind end, function(v) f.kind = v; Paint() end)
     kind:SetPoint("LEFT", typ, "RIGHT", 6, 0)
     panel.kindDrop = kind
     Tip(kind, "Sign-up event or announcement", "Sign-up: guildmates sign up or say tentative. Announcement: a note on the calendar, no answers.")
 
-    Row("Day", -134)
-    local day = S.Dropdown(box, 130, 24, DayItems, function() return f.day end, function(v)
+    -- raids: which one, how many seats, which team
+    local raidLine = Row("Raid")
+    raidLine.raid = true
+    local raid = S.Dropdown(raidLine, 122, 24, function()
+        local items = {}
+        for _, r in ipairs(RAIDS) do items[#items + 1] = { r[1], r[1], r[2] .. " man" } end
+        items[#items + 1] = { "", "Another raid" }
+        return items
+    end, function() return f.raid end, PickRaid)
+    raid:SetPoint("TOPLEFT", X, 0)
+    Tip(raid, "Which raid", "Fills in the title and the seats. You can change both.")
+    local size = S.Dropdown(raidLine, 78, 24, function()
+        local items, have = { { 0, "No seats" } }, f.size == 0
+        for _, n in ipairs({ 10, 15, 20, 25, 40 }) do
+            items[#items + 1] = { n, n .. " man" }
+            have = have or n == f.size
+        end
+        if not have then items[#items + 1] = { f.size, f.size .. " man" } end
+        return items
+    end, function() return f.size end, function(v) FillSeats(v); Paint() end)
+    size:SetPoint("LEFT", raid, "RIGHT", 4, 0)
+    Tip(size, "How many seats", "Everyone sees the numbers on the event. With the Discord bot and a raid audit page, the seats are given out by them: core raiders first, the rest wait in line.")
+    local teamDrop = S.Dropdown(raidLine, 74, 24, function()
+        local items = { { 0, "No team" } }
+        for i = 1, math.max(4, f.team) do items[#items + 1] = { i, "Team " .. i } end
+        return items
+    end, function() return f.team end, function(v) f.team = v; Paint() end)
+    teamDrop:SetPoint("LEFT", size, "RIGHT", 4, 0)
+    Tip(teamDrop, "Which raid team", "Goes at the end of the title, so it also shows in the game's own calendar and on Discord. That team gets its seats first.")
+
+    local seatRow = Row("Seats")
+    seatRow.raid, seatRow.seats = true, true
+    local seatDrops, prev = {}, nil
+    for _, o in ipairs({ { "T", "tank", "tanks", 8, 63 }, { "H", "healer", "healers", 15, 78 }, { "M", "melee", "melee", 30, 68 }, { "R", "ranged", "ranged", 30, 74 } }) do
+        local dd = S.Dropdown(seatRow, o[5], 24, function()
+            local items = {}
+            for i = 0, math.max(o[4], f[o[1]]) do items[#items + 1] = { i, i .. " " .. (i == 1 and o[2] or o[3]) } end
+            return items
+        end, function() return f[o[1]] end, function(v) f[o[1]] = v; Paint() end)
+        if prev then dd:SetPoint("LEFT", prev, "RIGHT", 2, 0) else dd:SetPoint("TOPLEFT", X, 0) end
+        prev = dd
+        seatDrops[#seatDrops + 1] = dd
+        Tip(dd, "How many " .. o[3], (o[1] == "M" or o[1] == "R")
+            and "Seats nobody fits stay open for them until 24 hours before the raid. Then any damage can take them, next in line first."
+            or "Seats nobody fits stay open for them.")
+    end
+    seatRow.note = S.Text(seatRow, 11, SOFT)
+    seatRow.note:SetPoint("TOPLEFT", X + 2, -27)
+
+    local titleLine = Row("Title")
+    local title = S.EditBox(titleLine, 282, 24)
+    title:SetPoint("TOPLEFT", X, 0)
+    title:SetMaxLetters(TITLE_MAX)
+    title.hint:SetText("Like Barrow Deeps")
+    title:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
+    title:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
+    panel.titleBox = title
+
+    local dayLine = Row("Day")
+    local day = S.Dropdown(dayLine, 130, 24, DayItems, function() return f.day end, function(v)
         f.day = v
         -- show the month it is in
         local now = C_DateAndTime.GetCurrentCalendarTime()
@@ -1749,33 +1981,34 @@ local function BuildForm()
         state.view = math.max(-1, math.min(1, (y - now.year) * 12 + m - now.month))
         Paint()
     end)
-    day:SetPoint("TOPLEFT", X, -134)
+    day:SetPoint("TOPLEFT", X, 0)
     panel.dayDrop = day
 
-    Row("Start", -168)
-    local hour = S.Dropdown(box, 50, 24, function()
+    local startLine = Row("Start")
+    local hour = S.Dropdown(startLine, 50, 24, function()
         local items = {}
         for i = 1, 12 do items[#items + 1] = { i, tostring(i) } end
         return items
     end, function() return f.hour end, function(v) f.hour = v end)
-    hour:SetPoint("TOPLEFT", X, -168)
-    local min = S.Dropdown(box, 54, 24, function()
+    hour:SetPoint("TOPLEFT", X, 0)
+    local min = S.Dropdown(startLine, 54, 24, function()
         return { { 0, ":00" }, { 15, ":15" }, { 30, ":30" }, { 45, ":45" } }
     end, function() return f.min end, function(v) f.min = v end)
     min:SetPoint("LEFT", hour, "RIGHT", 4, 0)
-    local ampm = S.Dropdown(box, 54, 24, function()
+    local ampm = S.Dropdown(startLine, 54, 24, function()
         return { { "AM", "AM" }, { "PM", "PM" } }
     end, function() return f.ampm end, function(v) f.ampm = v end)
     ampm:SetPoint("LEFT", min, "RIGHT", 4, 0)
-    local rt = S.Text(box, 11, T.dim)
+    local rt = S.Text(startLine, 11, T.dim)
     rt:SetPoint("LEFT", ampm, "RIGHT", 10, 0)
     rt:SetText("realm time")
-    panel.formDrops = { typ, day, hour, min, ampm }
+    panel.formDrops = { typ, raid, size, teamDrop, day, hour, min, ampm }
+    for _, dd in ipairs(seatDrops) do panel.formDrops[#panel.formDrops + 1] = dd end
 
-    Row("Description", -202)
-    local desc = S.EditBox(box, 282, 24)
-    desc:SetPoint("TOPLEFT", X, -202)
-    desc:SetMaxLetters(255)
+    local descLine = Row("Description")
+    local desc = S.EditBox(descLine, 282, 24)
+    desc:SetPoint("TOPLEFT", X, 0)
+    desc:SetMaxLetters(DESC_MAX)
     desc.hint:SetText("Optional")
     desc:SetScript("OnTextChanged", function(e) e.hint:SetShown(e:GetText() == "") end)
     desc:SetScript("OnEnterPressed", function(e) e:ClearFocus() end)
@@ -1783,10 +2016,9 @@ local function BuildForm()
 
     -- your role and Discord, both remembered for the next event
     local extra = CreateFrame("Frame", nil, box)
-    extra:SetPoint("TOPLEFT", 0, -236)
     extra:SetSize(380, 50)
     panel.extra = extra
-    Row("Your role", 0, extra)
+    Row("Your role", extra)
     local role = S.Dropdown(extra, 100, 24, function()
         return ROLE_ITEMS
     end, LastRole, function(v)
@@ -1809,7 +2041,6 @@ local function BuildForm()
     Tip(tell, "Tell the guild", "Writes one line in guild chat when a new event is on the calendar, also for events you add in the game's own calendar. Same switch as on the Options page.")
 
     local add = S.Primary(S.Button(box, 110, 26, "Add event"))
-    add:SetPoint("TOPLEFT", X, -302)
     add:SetScript("OnClick", Create)
     panel.addBtn = add
     Tip(add, "Guild calendar", "Everyone in the guild sees it in the game's calendar too, with or without this addon.")
@@ -1817,6 +2048,30 @@ local function BuildForm()
     cancel:SetPoint("LEFT", add, "RIGHT", 6, 0)
     cancel:SetScript("OnClick", function() ExitEdit(); Msg("") end)
     panel.cancelBtn = cancel
+
+    -- puts the lines under each other; the raid ones only for a raid people sign up for
+    function panel.LayoutForm()
+        local isRaid = IsRaid()
+        local y, step = isRaid and -56 or -66, isRaid and 31 or 34
+        for _, line in ipairs(lines) do
+            local on = (not line.raid or isRaid) and (not line.seats or f.size > 0)
+            line:SetShown(on)
+            if on then
+                line:ClearAllPoints()
+                line:SetPoint("TOPLEFT", 0, y)
+                y = y - step - (line.seats and 15 or 0)
+            end
+        end
+        local left = f.size - f.T - f.H - f.M - f.R
+        seatRow.note:SetText(left < 0 and ("|cffff6060%d too many for %d seats|r"):format(-left, f.size)
+            or left > 0 and ("%d of %d set, %d for any damage"):format(f.size - left, f.size, left)
+            or ("|cff4fd66bAll %d seats set|r"):format(f.size))
+        extra:ClearAllPoints()
+        extra:SetPoint("TOPLEFT", 0, y)
+        add:ClearAllPoints()
+        add:SetPoint("TOPLEFT", X, y - 62)
+        for _, dd in ipairs(panel.formDrops) do dd:Refresh() end
+    end
 end
 
 function UI.Build(frame)
